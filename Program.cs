@@ -1,5 +1,31 @@
-﻿using Telegram.Bot;
-// BOT_TOKEN from appsettings.jon
-var bot = new TelegramBotClient("BOT_TOKEN");
-var me = await bot.GetMe();
-Console.WriteLine($"Hello, World! I am Telegram Handler Bot.");
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Telegram.Bot;
+using TelegramHandlerBot.Services;
+
+var builder = Host.CreateApplicationBuilder(args);
+
+// Bind and configure BotSettings
+builder.Services.Configure<BotSettings>(builder.Configuration.GetSection("Telegram"));
+
+// Register TelegramBotClient
+builder.Services.AddSingleton<ITelegramBotClient>(sp =>
+{
+    var settings = sp.GetRequiredService<IOptions<BotSettings>>().Value;
+    if (string.IsNullOrEmpty(settings.Token) || settings.Token == "SomeToken" || settings.Token == "YOUR_ACTUAL_BOT_TOKEN_HERE")
+    {
+        throw new InvalidOperationException("Telegram Bot Token is not configured. Please set the token in appsettings.json.");
+    }
+    return new TelegramBotClient(settings.Token);
+});
+
+// Register FFmpeg and Update handling services
+builder.Services.AddSingleton<FFmpegService>();
+builder.Services.AddSingleton<UpdateHandler>();
+
+// Register the hosted background service
+builder.Services.AddHostedService<BotBackgroundService>();
+
+var host = builder.Build();
+await host.RunAsync();
