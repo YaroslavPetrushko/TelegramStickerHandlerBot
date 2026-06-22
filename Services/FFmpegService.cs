@@ -360,14 +360,15 @@ public class FFmpegService
                             break;
                         }
 
-                        // Adjust parameters for the next attempt
                         if (longVideo == LongVideoAction.CompressAdaptive)
                         {
                             if (duration > 3.1)
                             {
+                                int prevBitrate = bitrateKbps;
                                 duration = Math.Max(3.0, duration - 1.0);
-                                bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
-                                _logger.LogInformation("Adaptive mode: trimmed 1s. New duration: {Duration}s, bitrate: {Bitrate} Kbps.", duration, bitrateKbps);
+                                int calculatedBitrate = Math.Clamp((int)(1800.0 / duration), 50, 300);
+                                bitrateKbps = Math.Min(prevBitrate, calculatedBitrate);
+                                _logger.LogInformation("Adaptive mode: trimmed 1s. New duration: {Duration}s, bitrate: {Bitrate} Kbps (capped from {PrevBitrate} Kbps).", duration, bitrateKbps, prevBitrate);
                             }
                             else
                             {
