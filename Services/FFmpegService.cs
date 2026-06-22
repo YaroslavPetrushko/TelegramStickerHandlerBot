@@ -78,6 +78,48 @@ public class FFmpegService
         return 0.0;
     }
 
+    public async Task<string> GetVideoCodecAsync(string inputPath, CancellationToken cancellationToken)
+    {
+        var ffprobePath = Path.Combine(Path.GetDirectoryName(_ffmpegPath)!, "ffprobe.exe");
+        if (!File.Exists(ffprobePath))
+        {
+            ffprobePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffprobe.exe");
+        }
+        if (!File.Exists(ffprobePath))
+        {
+            ffprobePath = "ffprobe";
+        }
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = ffprobePath,
+            Arguments = $"-v error -select_streams v:0 -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 \"{inputPath}\"",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        try
+        {
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+            var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+
+            if (process.ExitCode == 0)
+            {
+                return output.Trim().ToLower();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to probe video codec of {InputPath} using ffprobe.", inputPath);
+        }
+
+        return string.Empty;
+    }
+
     public async Task ConvertToWebmStickerAsync(
         string inputPath, 
         string outputPath, 
@@ -89,120 +131,182 @@ public class FFmpegService
         _logger.LogInformation("Converting {InputPath} to WebM sticker at {OutputPath}. IsPhoto: {IsPhoto}, LongVideoAction: {LongVideo}, Corners: {Corners}", 
             inputPath, outputPath, isPhoto, longVideo, corners);
 
-        double duration = 3.0;
-        int bitrateKbps = 300;
+        string effectiveInputPath = inputPath;
+        string? tempPngPath = null;
 
-        if (!isPhoto)
+        try
         {
-            var probedDuration = await GetVideoDurationAsync(inputPath, cancellationToken);
-            if (probedDuration > 0.1)
+            // Bugfix 1: If input is a static WebP sticker, pre-convert it to transparent PNG
+            // because FFmpeg loop demuxer often discards the alpha channel for WebP files.
+            if (isPhoto && Path.GetExtension(inputPath).ToLower() == ".webp")
             {
-                if (probedDuration <= 3.0)
+                tempPngPath = Path.Combine(Path.GetDirectoryName(inputPath)!, $"{Guid.NewGuid()}.png");
+                _logger.LogInformation("Input is WebP photo. Converting to temporary PNG first to preserve alpha channel: {TempPngPath}", tempPngPath);
+                
+                var pngStartInfo = new ProcessStartInfo
                 {
-                    duration = probedDuration;
-                    bitrateKbps = 300; // Easily fits inside 256 KB
-                }
-                else
+                    FileName = _ffmpegPath,
+                    Arguments = $"-i \"{inputPath}\" -y \"{tempPngPath}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+
+                using (var pngProcess = new Process { StartInfo = pngStartInfo })
                 {
-                    if (longVideo == LongVideoAction.Trim)
+                    pngProcess.Start();
+                    await pngProcess.WaitForExitAsync(cancellationToken);
+                    if (pngProcess.ExitCode == 0 && File.Exists(tempPngPath))
                     {
-                        duration = 3.0;
+                        effectiveInputPath = tempPngPath;
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Failed to pre-convert WebP to PNG. Attempting direct WebP processing.");
+                        tempPngPath = null;
+                    }
+                }
+            }
+
+            double duration = 3.0;
+            int bitrateKbps = 300;
+            string inputDecoder = "";
+
+            if (!isPhoto)
+            {
+                // Bugfix 2: For WebM inputs with transparency (VP9/VP8), we must explicitly set
+                // the libvpx-vp9/libvpx decoder before the input flag to preserve the alpha channel track.
+                var codec = await GetVideoCodecAsync(inputPath, cancellationToken);
+                if (codec == "vp9")
+                {
+                    inputDecoder = "-c:v libvpx-vp9 ";
+                    _logger.LogInformation("WebM input uses VP9. Using libvpx-vp9 input decoder to preserve alpha.");
+                }
+                else if (codec == "vp8")
+                {
+                    inputDecoder = "-c:v libvpx ";
+                    _logger.LogInformation("WebM input uses VP8. Using libvpx input decoder to preserve alpha.");
+                }
+
+                var probedDuration = await GetVideoDurationAsync(inputPath, cancellationToken);
+                if (probedDuration > 0.1)
+                {
+                    if (probedDuration <= 3.0)
+                    {
+                        duration = probedDuration;
                         bitrateKbps = 300;
                     }
-                    else // LongVideoAction.Compress
+                    else
                     {
-                        // Limit to maximum 10 seconds to prevent huge processing time/memory usage
-                        duration = Math.Min(10.0, probedDuration);
-                        
-                        // Dynamically calculate bitrate (Kbps) to stay under 256 KB (256 KB * 8 = 2048 Kb)
-                        // Use a safety margin, e.g. 1900 / duration
-                        bitrateKbps = (int)(1900.0 / duration);
-                        bitrateKbps = Math.Max(50, bitrateKbps); // Ensure quality is not absolute zero
-                        
-                        _logger.LogInformation("Compressing long video ({ProbedDuration}s). Dynamic bitrate set to {Bitrate} Kbps for target duration {Duration}s.", 
-                            probedDuration, bitrateKbps, duration);
+                        if (longVideo == LongVideoAction.Trim)
+                        {
+                            duration = 3.0;
+                            bitrateKbps = 300;
+                        }
+                        else // LongVideoAction.Compress
+                        {
+                            duration = Math.Min(10.0, probedDuration);
+                            bitrateKbps = (int)(1800.0 / duration);
+                            bitrateKbps = Math.Max(50, bitrateKbps);
+                            
+                            _logger.LogInformation("Compressing long video ({ProbedDuration}s). Dynamic bitrate set to {Bitrate} Kbps for target duration {Duration}s.", 
+                                probedDuration, bitrateKbps, duration);
+                        }
                     }
                 }
             }
-        }
 
-        // Build dynamic filters
-        var filterList = new List<string>
-        {
-            // Force conversion to transparent pixel format first to preserve transparency during scaling
-            "format=yuva420p",
-            // Scale so that the largest side is exactly 512px, other side is even and <= 512px
-            "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'",
-            "fps=30"
-        };
-
-        // Apply corners rounding using geq filter to manipulate alpha channel
-        if (corners == CornerRadius.Circle)
-        {
-            // Circle/Ellipse mask: (X-W/2)^2 / (W/2)^2 + (Y-H/2)^2 / (H/2)^2 <= 1. Combines with original alpha.
-            filterList.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
-        }
-        else if (corners != CornerRadius.None)
-        {
-            int r = (int)corners;
-            // Rounded corners formula. Combines with original alpha.
-            filterList.Add($"geq=lum='p(X,Y)':a='if(gt(abs(W/2-X),W/2-{r})*gt(abs(H/2-Y),H/2-{r}),if(lte(hypot({r}-(W/2-abs(W/2-X)),{r}-(H/2-abs(H/2-Y))),{r}),alpha(X,Y),0),alpha(X,Y))'");
-        }
-
-        string videoFilters = string.Join(",", filterList);
-
-        string arguments;
-        if (isPhoto)
-        {
-            // For photo, we loop the image for 3 seconds with Constrained Quality mode (CRF 24, max 300K)
-            arguments = $"-loop 1 -i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
-        }
-        else
-        {
-            // For video, we encode with dynamic bitrate capping, Constrained Quality mode, fixed 1s keyframe interval and optimized speed preset
-            int crf = (duration <= 3.0) ? 24 : 32;
-            arguments = $"-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
-        }
-
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = _ffmpegPath,
-            Arguments = arguments,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        using var process = new Process { StartInfo = startInfo };
-        
-        var errorBuilder = new System.Text.StringBuilder();
-        process.ErrorDataReceived += (sender, e) =>
-        {
-            if (e.Data != null)
+            // Build dynamic filters
+            var filterList = new List<string>
             {
-                errorBuilder.AppendLine(e.Data);
+                // Force conversion to transparent pixel format first to preserve transparency during scaling
+                "format=yuva420p",
+                // Scale so that the largest side is exactly 512px, other side is even and <= 512px
+                "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'",
+                "fps=30"
+            };
+
+            // Apply corners rounding using geq filter to manipulate alpha channel
+            if (corners == CornerRadius.Circle)
+            {
+                filterList.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
             }
-        };
+            else if (corners != CornerRadius.None)
+            {
+                int r = (int)corners;
+                filterList.Add($"geq=lum='p(X,Y)':a='if(gt(abs(W/2-X),W/2-{r})*gt(abs(H/2-Y),H/2-{r}),if(lte(hypot({r}-(W/2-abs(W/2-X)),{r}-(H/2-abs(H/2-Y))),{r}),alpha(X,Y),0),alpha(X,Y))'");
+            }
 
-        _logger.LogDebug("Running FFmpeg: {FFmpegPath} {Arguments}", _ffmpegPath, arguments);
+            string videoFilters = string.Join(",", filterList);
 
-        if (!process.Start())
-        {
-            throw new Exception("Failed to start FFmpeg process.");
+            string arguments;
+            if (isPhoto)
+            {
+                arguments = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
+            }
+            else
+            {
+                int crf = (duration <= 3.0) ? 24 : 32;
+                arguments = $"{inputDecoder}-i \"{effectiveInputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
+            }
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = _ffmpegPath,
+                Arguments = arguments,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using var process = new Process { StartInfo = startInfo };
+            
+            var errorBuilder = new System.Text.StringBuilder();
+            process.ErrorDataReceived += (sender, e) =>
+            {
+                if (e.Data != null)
+                {
+                    errorBuilder.AppendLine(e.Data);
+                }
+            };
+
+            _logger.LogDebug("Running FFmpeg: {FFmpegPath} {Arguments}", _ffmpegPath, arguments);
+
+            if (!process.Start())
+            {
+                throw new Exception("Failed to start FFmpeg process.");
+            }
+
+            process.BeginErrorReadLine();
+
+            await process.WaitForExitAsync(cancellationToken);
+
+            if (process.ExitCode != 0)
+            {
+                string errorOutput = errorBuilder.ToString();
+                _logger.LogError("FFmpeg failed with exit code {ExitCode}. Error output: {ErrorOutput}", process.ExitCode, errorOutput);
+                throw new Exception($"FFmpeg process exited with code {process.ExitCode}. Errors: {errorOutput}");
+            }
+
+            _logger.LogInformation("Successfully converted {InputPath} to WebM sticker.", inputPath);
         }
-
-        process.BeginErrorReadLine();
-
-        await process.WaitForExitAsync(cancellationToken);
-
-        if (process.ExitCode != 0)
+        finally
         {
-            string errorOutput = errorBuilder.ToString();
-            _logger.LogError("FFmpeg failed with exit code {ExitCode}. Error output: {ErrorOutput}", process.ExitCode, errorOutput);
-            throw new Exception($"FFmpeg process exited with code {process.ExitCode}. Errors: {errorOutput}");
+            // Clean up temporary PNG if it was created
+            if (!string.IsNullOrEmpty(tempPngPath) && File.Exists(tempPngPath))
+            {
+                try
+                {
+                    File.Delete(tempPngPath);
+                    _logger.LogDebug("Deleted temporary pre-converted PNG: {Path}", tempPngPath);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to delete temporary PNG: {Path}", tempPngPath);
+                }
+            }
         }
-
-        _logger.LogInformation("Successfully converted {InputPath} to WebM sticker.", inputPath);
     }
 }
