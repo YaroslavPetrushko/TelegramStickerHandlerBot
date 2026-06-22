@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Telegram.Bot;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
@@ -11,6 +12,7 @@ public class UpdateHandler
     private readonly ITelegramBotClient _bot;
     private readonly FFmpegService _ffmpegService;
     private readonly UserSettingsService _userSettingsService;
+    private readonly BotSettings _botSettings;
     private readonly ILogger<UpdateHandler> _logger;
 
     // Limit concurrent FFmpeg processes to protect CPU from overload
@@ -20,11 +22,13 @@ public class UpdateHandler
         ITelegramBotClient bot, 
         FFmpegService ffmpegService, 
         UserSettingsService userSettingsService,
+        IOptions<BotSettings> botSettings,
         ILogger<UpdateHandler> logger)
     {
         _bot = bot;
         _ffmpegService = ffmpegService;
         _userSettingsService = userSettingsService;
+        _botSettings = botSettings.Value;
         _logger = logger;
     }
 
@@ -44,13 +48,16 @@ public class UpdateHandler
         var chatId = message.Chat.Id;
         var userId = message.From?.Id ?? 0;
 
-        // Startup/Offline message filtering: Ignore messages older than 5 minutes
-        var messageAge = DateTime.UtcNow - message.Date.ToUniversalTime();
-        if (messageAge > TimeSpan.FromMinutes(5))
+        // Startup/Offline message filtering: Ignore messages older than configured limit (0 means no limit)
+        if (_botSettings.OfflineMessageLimitMinutes > 0)
         {
-            _logger.LogInformation("Discarded offline update {UpdateId} from chat {ChatId} because it is older than 5 minutes ({AgeMinutes:F1}m).", 
-                update.Id, chatId, messageAge.TotalMinutes);
-            return;
+            var messageAge = DateTime.UtcNow - message.Date.ToUniversalTime();
+            if (messageAge > TimeSpan.FromMinutes(_botSettings.OfflineMessageLimitMinutes))
+            {
+                _logger.LogInformation("Discarded offline update {UpdateId} from chat {ChatId} because it is older than {Limit} minutes ({AgeMinutes:F1}m).", 
+                    update.Id, chatId, _botSettings.OfflineMessageLimitMinutes, messageAge.TotalMinutes);
+                return;
+            }
         }
 
         _logger.LogInformation("Received message '{MessageType}' from chat {ChatId}", message.Type, chatId);
