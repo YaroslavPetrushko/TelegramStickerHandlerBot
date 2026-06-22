@@ -323,7 +323,9 @@ public class UpdateHandler
         string longVideoValueText = settings.LongVideo switch
         {
             LongVideoAction.Trim => Localization.Get("LongVideoTrim", settings.Language),
-            LongVideoAction.Compress => Localization.Get("LongVideoCompress", settings.Language),
+            LongVideoAction.Compress10s => Localization.Get("LongVideoCompress10s", settings.Language),
+            LongVideoAction.CompressAdaptive => Localization.Get("LongVideoCompressAdaptive", settings.Language),
+            LongVideoAction.CompressHeavy => Localization.Get("LongVideoCompressHeavy", settings.Language),
             _ => "Unknown"
         };
 
@@ -420,7 +422,9 @@ public class UpdateHandler
         if (data == "set_menu:duration")
         {
             string activeTrim = settings.LongVideo == LongVideoAction.Trim ? " ✅" : "";
-            string activeCompress = settings.LongVideo == LongVideoAction.Compress ? " ✅" : "";
+            string activeCompress10s = settings.LongVideo == LongVideoAction.Compress10s ? " ✅" : "";
+            string activeCompressAdaptive = settings.LongVideo == LongVideoAction.CompressAdaptive ? " ✅" : "";
+            string activeCompressHeavy = settings.LongVideo == LongVideoAction.CompressHeavy ? " ✅" : "";
 
             string text = Localization.Get("SubLongVideoTitle", settings.Language);
 
@@ -429,7 +433,12 @@ public class UpdateHandler
                 new[]
                 {
                     InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptTrim", settings.Language)}{activeTrim}", "set_val:dur:trim"),
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompress", settings.Language)}{activeCompress}", "set_val:dur:compress")
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompress10s", settings.Language)}{activeCompress10s}", "set_val:dur:compress10s")
+                },
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompressAdaptive", settings.Language)}{activeCompressAdaptive}", "set_val:dur:adaptive"),
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompressHeavy", settings.Language)}{activeCompressHeavy}", "set_val:dur:heavy")
                 },
                 new[]
                 {
@@ -571,7 +580,9 @@ public class UpdateHandler
                     s.LongVideo = value switch
                     {
                         "trim" => LongVideoAction.Trim,
-                        "compress" => LongVideoAction.Compress,
+                        "compress10s" => LongVideoAction.Compress10s,
+                        "adaptive" => LongVideoAction.CompressAdaptive,
+                        "heavy" => LongVideoAction.CompressHeavy,
                         _ => s.LongVideo
                     };
                 }

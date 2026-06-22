@@ -39,8 +39,10 @@ public static class Localization
         // Options strings
         { "LangUA", new() { { BotLanguage.UA, "Українська 🇺🇦" }, { BotLanguage.ENG, "Ukrainian 🇺🇦" } }},
         { "LangENG", new() { { BotLanguage.UA, "Англійська 🇬🇧" }, { BotLanguage.ENG, "English 🇬🇧" } }},
-        { "LongVideoTrim", new() { { BotLanguage.UA, "Обрізати перші 3 секунди" }, { BotLanguage.ENG, "Trim first 3 seconds" } }},
-        { "LongVideoCompress", new() { { BotLanguage.UA, "Зберегти всю тривалість та стиснути" }, { BotLanguage.ENG, "Keep full duration & compress" } }},
+        { "LongVideoTrim", new() { { BotLanguage.UA, "Обрізати до 3с" }, { BotLanguage.ENG, "Trim to 3s" } }},
+        { "LongVideoCompress10s", new() { { BotLanguage.UA, "10s стікер (прискорити+обрізати)" }, { BotLanguage.ENG, "10s sticker (speedup+trim)" } }},
+        { "LongVideoCompressAdaptive", new() { { BotLanguage.UA, "Адаптивно (якість >= 150 Kbps)" }, { BotLanguage.ENG, "Adaptive (quality >= 150 Kbps)" } }},
+        { "LongVideoCompressHeavy", new() { { BotLanguage.UA, "Сильне стиснення (до 30с, min 50 Kbps)" }, { BotLanguage.ENG, "Heavy compress (up to 30s, min 50 Kbps)" } }},
         { "CornersNone", new() { { BotLanguage.UA, "Ні (гострі кути)" }, { BotLanguage.ENG, "None (sharp corners)" } }},
         { "CornersSmall", new() { { BotLanguage.UA, "Мале (20px)" }, { BotLanguage.ENG, "Small (20px)" } }},
         { "CornersMedium", new() { { BotLanguage.UA, "Середнє (40px)" }, { BotLanguage.ENG, "Medium (40px)" } }},
@@ -57,11 +59,13 @@ public static class Localization
         { "BtnBack", new() { { BotLanguage.UA, "🔙 Назад" }, { BotLanguage.ENG, "🔙 Back" } }},
         // Submenu: Long video
         { "SubLongVideoTitle", new() {
-            { BotLanguage.UA, "⏱️ *Дія для довгих відео (> 3с)*\n\nВиберіть як бот має поводитись з відео, тривалість яких перевищує 3 секунди:\n\n• *Обрізати:* виріжеться лише перші 3 секунди з високою якістю.\n• *Стиснути:* збережеться повна тривалість (до 10 секунд), але файл буде автоматично сильно стиснений, щоб вміститись у ліміт 256 KB." },
-            { BotLanguage.ENG, "⏱️ *Action for long videos (> 3s)*\n\nSelect how the bot should handle videos that exceed 3 seconds:\n\n• *Trim:* only the first 3 seconds will be cut with high quality.\n• *Compress:* the full duration (up to 10s) will be kept, but the file will be heavily compressed to fit within the 256 KB limit." }
+            { BotLanguage.UA, "⏱️ *Дія для довгих відео (> 3с)*\n\nВиберіть режим стиснення для довгих відео:\n\n• *Обрізати:* обрізає відео до перших 3 секунд.\n• *10s стікер:* прискорює та обрізає відео, щоб вмістити його в 10 секунд.\n• *Адаптивно:* обрізає кінець відео рівно настільки, щоб якість була не менше 150 Kbps.\n• *Сильне стиснення:* стискає відео будь-якої довжини (до 30с) навіть за падіння бітрейту до 50 Kbps." },
+            { BotLanguage.ENG, "⏱️ *Action for long videos (> 3s)*\n\nSelect compression mode for long videos:\n\n• *Trim:* trims the video to the first 3 seconds.\n• *10s sticker:* speeds up and trims video to fit exactly within 10 seconds.\n• *Adaptive:* trims frames off the end just enough to maintain quality of at least 150 Kbps.\n• *Heavy:* compresses full duration (up to 30s) down to 50 Kbps." }
         }},
         { "BtnOptTrim", new() { { BotLanguage.UA, "✂️ Обрізати до 3с" }, { BotLanguage.ENG, "✂️ Trim to 3s" } }},
-        { "BtnOptCompress", new() { { BotLanguage.UA, "📦 Стиснути" }, { BotLanguage.ENG, "📦 Compress" } }},
+        { "BtnOptCompress10s", new() { { BotLanguage.UA, "⚡ 10s стікер" }, { BotLanguage.ENG, "⚡ 10s sticker" } }},
+        { "BtnOptCompressAdaptive", new() { { BotLanguage.UA, "🧠 Адаптивно" }, { BotLanguage.ENG, "🧠 Adaptive" } }},
+        { "BtnOptCompressHeavy", new() { { BotLanguage.UA, "📦 Сильне стиснення" }, { BotLanguage.ENG, "📦 Heavy compress" } }},
         // Submenu: Corners
         { "SubCornersTitle", new() {
             { BotLanguage.UA, "📐 *Заокруглення кутів відеостікера*\n\nВиберіть бажаний радіус заокруглення кутів для стікера:" },

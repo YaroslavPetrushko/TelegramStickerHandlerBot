@@ -8,8 +8,10 @@ public enum BotLanguage
 
 public enum LongVideoAction
 {
-    Trim,       // Trim video to first 3s
-    Compress    // Keep full duration and compress bitrate to fit 256 KB
+    Trim,             // Trim video to first 3s
+    Compress10s,      // Speed up (up to 1.5x) and trim to 10s
+    CompressAdaptive, // Trim dynamically to maintain >= 150 Kbps quality
+    CompressHeavy     // Keep full duration (up to 30s) and compress
 }
 
 public enum CornerRadius
@@ -24,7 +26,7 @@ public enum CornerRadius
 public class UserSettings
 {
     public long UserId { get; set; }
-    public LongVideoAction LongVideo { get; set; } = LongVideoAction.Compress;
+    public LongVideoAction LongVideo { get; set; } = LongVideoAction.Compress10s;
     public CornerRadius Corners { get; set; } = CornerRadius.None;
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;

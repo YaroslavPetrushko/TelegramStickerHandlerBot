@@ -172,6 +172,7 @@ public class FFmpegService
             double duration = 3.0;
             int bitrateKbps = 300;
             string inputDecoder = "";
+            double speedupFactor = 1.0;
 
             if (!isPhoto)
             {
@@ -199,19 +200,41 @@ public class FFmpegService
                     }
                     else
                     {
-                        if (longVideo == LongVideoAction.Trim)
+                        switch (longVideo)
                         {
-                            duration = 3.0;
-                            bitrateKbps = 300;
-                        }
-                        else // LongVideoAction.Compress
-                        {
-                            duration = Math.Min(10.0, probedDuration);
-                            bitrateKbps = (int)(1800.0 / duration);
-                            bitrateKbps = Math.Max(50, bitrateKbps);
-                            
-                            _logger.LogInformation("Compressing long video ({ProbedDuration}s). Dynamic bitrate set to {Bitrate} Kbps for target duration {Duration}s.", 
-                                probedDuration, bitrateKbps, duration);
+                            case LongVideoAction.Trim:
+                                duration = 3.0;
+                                bitrateKbps = 300;
+                                _logger.LogInformation("Trimming long video ({ProbedDuration}s) to 3s.", probedDuration);
+                                break;
+
+                            case LongVideoAction.Compress10s:
+                                speedupFactor = probedDuration > 10.0 ? Math.Min(1.5, probedDuration / 10.0) : 1.0;
+                                duration = Math.Min(10.0, probedDuration / speedupFactor);
+                                bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
+                                _logger.LogInformation("Compress10s: long video ({ProbedDuration}s) -> speedup {SpeedupFactor}x, target duration {Duration}s, bitrate {BitrateKbps} Kbps.", 
+                                    probedDuration, speedupFactor, duration, bitrateKbps);
+                                break;
+
+                            case LongVideoAction.CompressAdaptive:
+                                double targetD = probedDuration;
+                                while (1800.0 / targetD < 150.0 && targetD > 3.0)
+                                {
+                                    targetD -= 1.0;
+                                }
+                                if (targetD < 3.0) targetD = 3.0;
+                                duration = targetD;
+                                bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
+                                _logger.LogInformation("CompressAdaptive: long video ({ProbedDuration}s) -> target duration {Duration}s, bitrate {BitrateKbps} Kbps.", 
+                                    probedDuration, duration, bitrateKbps);
+                                break;
+
+                            case LongVideoAction.CompressHeavy:
+                                duration = Math.Min(30.0, probedDuration);
+                                bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
+                                _logger.LogInformation("CompressHeavy: long video ({ProbedDuration}s) -> target duration {Duration}s, bitrate {BitrateKbps} Kbps.", 
+                                    probedDuration, duration, bitrateKbps);
+                                break;
                         }
                     }
                 }
@@ -223,9 +246,15 @@ public class FFmpegService
                 // Force conversion to transparent pixel format first to preserve transparency during scaling
                 "format=yuva420p",
                 // Scale so that the largest side is exactly 512px, other side is even and <= 512px
-                "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'",
-                "fps=30"
+                "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'"
             };
+
+            if (speedupFactor > 1.01)
+            {
+                filterList.Add($"setpts={(1.0 / speedupFactor).ToString(System.Globalization.CultureInfo.InvariantCulture)}*PTS");
+            }
+
+            filterList.Add("fps=30");
 
             // Apply corners rounding using geq filter to manipulate alpha channel
             if (corners == CornerRadius.Circle)
@@ -247,7 +276,15 @@ public class FFmpegService
             }
             else
             {
-                int crf = (duration <= 3.0) ? 24 : 32;
+                int crf = 32;
+                if (duration <= 3.0)
+                {
+                    crf = 24;
+                }
+                else if (duration > 15.0)
+                {
+                    crf = 36;
+                }
                 arguments = $"{inputDecoder}-i \"{effectiveInputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
             }
 
