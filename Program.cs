@@ -20,8 +20,9 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
     return new TelegramBotClient(settings.Token);
 });
 
-// Register FFmpeg and Update handling services
+// Register FFmpeg, Settings, and Update handling services
 builder.Services.AddSingleton<FFmpegService>();
+builder.Services.AddSingleton<UserSettingsService>();
 builder.Services.AddSingleton<UpdateHandler>();
 
 // Register the hosted background service

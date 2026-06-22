@@ -36,31 +36,130 @@ public class FFmpegService
         _logger.LogInformation("FFmpeg service initialized. FFmpeg path: {FFmpegPath}", _ffmpegPath);
     }
 
-    public async Task ConvertToWebmStickerAsync(string inputPath, string outputPath, bool isPhoto, CancellationToken cancellationToken)
+    public async Task<double> GetVideoDurationAsync(string inputPath, CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Converting {InputPath} to WebM sticker at {OutputPath}. IsPhoto: {IsPhoto}", inputPath, outputPath, isPhoto);
+        var ffprobePath = Path.Combine(Path.GetDirectoryName(_ffmpegPath)!, "ffprobe.exe");
+        if (!File.Exists(ffprobePath))
+        {
+            ffprobePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffprobe.exe");
+        }
+        if (!File.Exists(ffprobePath))
+        {
+            ffprobePath = "ffprobe"; // Fallback to PATH
+        }
 
-        // Telegram requirements:
-        // - VP9 codec
-        // - No audio
-        // - 30 fps max
-        // - 3 seconds max duration
-        // - Size: max 512px on one side, other side <= 512px (scaled)
-        // - File size: max 256 KB (we'll limit bitrate to ~200k to ensure it is small enough)
-        
-        // scale filter explanation:
-        // if input width (iw) >= input height (ih), scale width to 512, height to -2 (maintains aspect ratio, forces even height)
-        // if input width < input height, scale width to -2, height to 512 (maintains aspect ratio, forces even width)
-        string videoFilters = "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)',fps=30";
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = ffprobePath,
+            Arguments = $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{inputPath}\"",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        try
+        {
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+            var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+
+            if (process.ExitCode == 0 && double.TryParse(output.Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double duration))
+            {
+                return duration;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to probe duration of {InputPath} using ffprobe.", inputPath);
+        }
+
+        return 0.0;
+    }
+
+    public async Task ConvertToWebmStickerAsync(
+        string inputPath, 
+        string outputPath, 
+        bool isPhoto, 
+        LongVideoAction longVideo,
+        CornerRadius corners,
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("Converting {InputPath} to WebM sticker at {OutputPath}. IsPhoto: {IsPhoto}, LongVideoAction: {LongVideo}, Corners: {Corners}", 
+            inputPath, outputPath, isPhoto, longVideo, corners);
+
+        double duration = 3.0;
+        int bitrateKbps = 300;
+
+        if (!isPhoto)
+        {
+            var probedDuration = await GetVideoDurationAsync(inputPath, cancellationToken);
+            if (probedDuration > 0.1)
+            {
+                if (probedDuration <= 3.0)
+                {
+                    duration = probedDuration;
+                    bitrateKbps = 300; // Easily fits inside 256 KB
+                }
+                else
+                {
+                    if (longVideo == LongVideoAction.Trim)
+                    {
+                        duration = 3.0;
+                        bitrateKbps = 300;
+                    }
+                    else // LongVideoAction.Compress
+                    {
+                        // Limit to maximum 10 seconds to prevent huge processing time/memory usage
+                        duration = Math.Min(10.0, probedDuration);
+                        
+                        // Dynamically calculate bitrate (Kbps) to stay under 256 KB (256 KB * 8 = 2048 Kb)
+                        // Use a safety margin, e.g. 1900 / duration
+                        bitrateKbps = (int)(1900.0 / duration);
+                        bitrateKbps = Math.Max(50, bitrateKbps); // Ensure quality is not absolute zero
+                        
+                        _logger.LogInformation("Compressing long video ({ProbedDuration}s). Dynamic bitrate set to {Bitrate} Kbps for target duration {Duration}s.", 
+                            probedDuration, bitrateKbps, duration);
+                    }
+                }
+            }
+        }
+
+        // Build dynamic filters
+        var filterList = new List<string>
+        {
+            // Scale so that the largest side is exactly 512px, other side is even and <= 512px
+            "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'",
+            "fps=30",
+            "format=yuva420p"
+        };
+
+        // Apply corners rounding using geq filter to manipulate alpha channel
+        if (corners == CornerRadius.Circle)
+        {
+            // Circle/Ellipse mask: (X-W/2)^2 / (W/2)^2 + (Y-H/2)^2 / (H/2)^2 <= 1. Combines with original alpha.
+            filterList.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
+        }
+        else if (corners != CornerRadius.None)
+        {
+            int r = (int)corners;
+            // Rounded corners formula. Combines with original alpha.
+            filterList.Add($"geq=lum='p(X,Y)':a='if(gt(abs(W/2-X),W/2-{r})*gt(abs(H/2-Y),H/2-{r}),if(lte(hypot({r}-(W/2-abs(W/2-X)),{r}-(H/2-abs(H/2-Y))),{r}),alpha(X,Y),0),alpha(X,Y))'");
+        }
+
+        string videoFilters = string.Join(",", filterList);
 
         string arguments;
         if (isPhoto)
         {
+            // For photo, we loop the image for 3 seconds
             arguments = $"-loop 1 -i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -b:v 200K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
         }
         else
         {
-            arguments = $"-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -b:v 200K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
+            // For video, we encode with the dynamically calculated duration and bitrate
+            arguments = $"-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -b:v {bitrateKbps}K -pix_fmt yuva420p -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
         }
 
         var startInfo = new ProcessStartInfo
@@ -93,7 +192,6 @@ public class FFmpegService
 
         process.BeginErrorReadLine();
 
-        // Wait for exit asynchronously or with cancellation support
         await process.WaitForExitAsync(cancellationToken);
 
         if (process.ExitCode != 0)
