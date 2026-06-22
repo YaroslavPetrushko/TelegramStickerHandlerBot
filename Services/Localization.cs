@@ -1,0 +1,110 @@
+namespace TelegramHandlerBot.Services;
+
+public static class Localization
+{
+    private static readonly Dictionary<string, Dictionary<BotLanguage, string>> _strings = new()
+    {
+        { "Welcome", new() {
+            { BotLanguage.UA, "🎬 *Telegram Media Encoder Bot*\n\nЯ можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF!\n\n👉 *Як користуватись:*\n1. Надішліть мені будь-яке фото, відео або GIF анімацію.\n2. Я завантажу її, оптимізую розмір (до 512px) та заокруглю кути (якщо налаштовано).\n3. Поверну результат як готовий відеостікер!\n\n⚙️ *Налаштування:*\nВикористовуйте команду /settings для зміни мови, обробки довгих відео, заокруглення кутів та інших опцій." },
+            { BotLanguage.ENG, "🎬 *Telegram Media Encoder Bot*\n\nI can help you create video stickers (`.webm`) from photos, videos, or GIFs!\n\n👉 *How to use:*\n1. Send me any photo, video, or GIF animation.\n2. I will download it, optimize the dimensions (to 512px), and round corners (if configured).\n3. I'll return the result as a video sticker!\n\n⚙️ *Settings:*\nUse the /settings command to change language, long video behavior, corner rounding, and other options." }
+        }},
+        { "FallbackPrompt", new() {
+            { BotLanguage.UA, "👋 Надішліть мені фото, відео, GIF або стікер, і я реформатую його у відеостікер WebM! Ви також можете змінити налаштування за допомогою /settings." },
+            { BotLanguage.ENG, "👋 Send me a photo, video, GIF, or sticker, and I'll reformat it into a WebM video sticker! You can change settings using /settings." }
+        }},
+        { "AnimatedStickerWarning", new() {
+            { BotLanguage.UA, "⚠️ Анімовані стікери (.tgs) не підтримуються. Будь ласка, надішліть відеостікер (.webm) або звичайний стікер (.webp)." },
+            { BotLanguage.ENG, "⚠️ Animated stickers (.tgs) are not supported. Please send a video sticker (.webm) or a regular static sticker (.webp)." }
+        }},
+        { "ReformatDisabledNotice", new() {
+            { BotLanguage.UA, "⚠️ Реформатування стікерів вимкнено у ваших налаштуваннях (/settings)." },
+            { BotLanguage.ENG, "⚠️ Sticker reformatting is disabled in your settings (/settings)." }
+        }},
+        { "Processing", new() {
+            { BotLanguage.UA, "⏳ Завантаження та обробка медіа... Зачекайте хвилинку." },
+            { BotLanguage.ENG, "⏳ Downloading and processing media... Please wait a moment." }
+        }},
+        { "ErrorDownloadPath", new() {
+            { BotLanguage.UA, "Не вдалося отримати шлях до файлу від Telegram." },
+            { BotLanguage.ENG, "Failed to get file path from Telegram." }
+        }},
+        { "ErrorProcessing", new() {
+            { BotLanguage.UA, "❌ Виникла помилка під час обробки медіа:\n{0}" },
+            { BotLanguage.ENG, "❌ An error occurred while processing media:\n{0}" }
+        }},
+        { "SettingsTitle", new() {
+            { BotLanguage.UA, "⚙️ *Налаштування створення стікерів*\n\n• *Мова (Language):* {0}\n• *Довге відео:* {1}\n• *Заокруглення кутів:* {2}\n• *Реформатування стікерів:* {3}\n\nВиберіть опцію нижче для зміни:" },
+            { BotLanguage.ENG, "⚙️ *Sticker Creation Settings*\n\n• *Language:* {0}\n• *Long video:* {1}\n• *Corner rounding:* {2}\n• *Sticker reformatting:* {3}\n\nSelect an option below to change:" }
+        }},
+        // Options strings
+        { "LangUA", new() { { BotLanguage.UA, "Українська 🇺🇦" }, { BotLanguage.ENG, "Ukrainian 🇺🇦" } }},
+        { "LangENG", new() { { BotLanguage.UA, "Англійська 🇬🇧" }, { BotLanguage.ENG, "English 🇬🇧" } }},
+        { "LongVideoTrim", new() { { BotLanguage.UA, "Обрізати перші 3 секунди" }, { BotLanguage.ENG, "Trim first 3 seconds" } }},
+        { "LongVideoCompress", new() { { BotLanguage.UA, "Зберегти всю тривалість та стиснути" }, { BotLanguage.ENG, "Keep full duration & compress" } }},
+        { "CornersNone", new() { { BotLanguage.UA, "Ні (гострі кути)" }, { BotLanguage.ENG, "None (sharp corners)" } }},
+        { "CornersSmall", new() { { BotLanguage.UA, "Мале (20px)" }, { BotLanguage.ENG, "Small (20px)" } }},
+        { "CornersMedium", new() { { BotLanguage.UA, "Середнє (40px)" }, { BotLanguage.ENG, "Medium (40px)" } }},
+        { "CornersLarge", new() { { BotLanguage.UA, "Велике (80px)" }, { BotLanguage.ENG, "Large (80px)" } }},
+        { "CornersCircle", new() { { BotLanguage.UA, "Кругле (Еліпс)" }, { BotLanguage.ENG, "Circle (Ellipse)" } }},
+        { "ReformatEnabled", new() { { BotLanguage.UA, "Увімкнено" }, { BotLanguage.ENG, "Enabled" } }},
+        { "ReformatDisabled", new() { { BotLanguage.UA, "Вимкнено" }, { BotLanguage.ENG, "Disabled" } }},
+        // Buttons
+        { "BtnLongVideo", new() { { BotLanguage.UA, "⏱️ Довге відео" }, { BotLanguage.ENG, "⏱️ Long video" } }},
+        { "BtnCorners", new() { { BotLanguage.UA, "📐 Заокруглення" }, { BotLanguage.ENG, "📐 Rounding" } }},
+        { "BtnReformat", new() { { BotLanguage.UA, "🩹 Реформатування" }, { BotLanguage.ENG, "🩹 Reformatting" } }},
+        { "BtnLanguage", new() { { BotLanguage.UA, "🌐 Мова / Language" }, { BotLanguage.ENG, "🌐 Language / Мова" } }},
+        { "BtnClose", new() { { BotLanguage.UA, "❌ Закрити" }, { BotLanguage.ENG, "❌ Close" } }},
+        { "BtnBack", new() { { BotLanguage.UA, "🔙 Назад" }, { BotLanguage.ENG, "🔙 Back" } }},
+        // Submenu: Long video
+        { "SubLongVideoTitle", new() {
+            { BotLanguage.UA, "⏱️ *Дія для довгих відео (> 3с)*\n\nВиберіть як бот має поводитись з відео, тривалість яких перевищує 3 секунди:\n\n• *Обрізати:* виріжеться лише перші 3 секунди з високою якістю.\n• *Стиснути:* збережеться повна тривалість (до 10 секунд), але файл буде автоматично сильно стиснений, щоб вміститись у ліміт 256 KB." },
+            { BotLanguage.ENG, "⏱️ *Action for long videos (> 3s)*\n\nSelect how the bot should handle videos that exceed 3 seconds:\n\n• *Trim:* only the first 3 seconds will be cut with high quality.\n• *Compress:* the full duration (up to 10s) will be kept, but the file will be heavily compressed to fit within the 256 KB limit." }
+        }},
+        { "BtnOptTrim", new() { { BotLanguage.UA, "✂️ Обрізати до 3с" }, { BotLanguage.ENG, "✂️ Trim to 3s" } }},
+        { "BtnOptCompress", new() { { BotLanguage.UA, "📦 Стиснути" }, { BotLanguage.ENG, "📦 Compress" } }},
+        // Submenu: Corners
+        { "SubCornersTitle", new() {
+            { BotLanguage.UA, "📐 *Заокруглення кутів відеостікера*\n\nВиберіть бажаний радіус заокруглення кутів для стікера:" },
+            { BotLanguage.ENG, "📐 *Sticker Corner Rounding*\n\nSelect the desired corner rounding radius for the sticker:" }
+        }},
+        { "BtnOptNone", new() { { BotLanguage.UA, "⬜ Ні" }, { BotLanguage.ENG, "⬜ None" } }},
+        { "BtnOptSmall", new() { { BotLanguage.UA, "▫️ Мале" }, { BotLanguage.ENG, "▫️ Small" } }},
+        { "BtnOptMedium", new() { { BotLanguage.UA, "◽ Середнє" }, { BotLanguage.ENG, "◽ Medium" } }},
+        { "BtnOptLarge", new() { { BotLanguage.UA, "◻️ Велике" }, { BotLanguage.ENG, "◻️ Large" } }},
+        { "BtnOptCircle", new() { { BotLanguage.UA, "⚫ Коло (Еліпс)" }, { BotLanguage.ENG, "⚫ Circle (Ellipse)" } }},
+        // Submenu: Reformat
+        { "SubReformatTitle", new() {
+            { BotLanguage.UA, "🩹 *Реформатування стікерів (ON/OFF)*\n\nВиберіть чи має бот обробляти та конвертувати надіслані йому готові стікери (WebP/WebM) за вашими поточними налаштуваннями:" },
+            { BotLanguage.ENG, "🩹 *Sticker Reformatting (ON/OFF)*\n\nSelect whether the bot should process and convert stickers (WebP/WebM) sent to it according to your current settings:" }
+        }},
+        { "BtnOptEnabled", new() { { BotLanguage.UA, "🟢 Увімкнено" }, { BotLanguage.ENG, "🟢 Enabled" } }},
+        { "BtnOptDisabled", new() { { BotLanguage.UA, "🔴 Вимкнено" }, { BotLanguage.ENG, "🔴 Disabled" } }},
+        // Submenu: Language
+        { "SubLangTitle", new() {
+            { BotLanguage.UA, "🌐 *Вибір мови бота / Language selection*\n\nВиберіть мову спілкування з ботом:" },
+            { BotLanguage.ENG, "🌐 *Choose Bot Language / Вибір мови*\n\nSelect the communication language for the bot:" }
+        }}
+    };
+
+    public static string Get(string key, BotLanguage lang)
+    {
+        if (_strings.TryGetValue(key, out var dict) && dict.TryGetValue(lang, out var value))
+        {
+            return value;
+        }
+        return $"[{key}]";
+    }
+
+    public static string Format(string key, BotLanguage lang, params object[] args)
+    {
+        var raw = Get(key, lang);
+        try
+        {
+            return string.Format(raw, args);
+        }
+        catch
+        {
+            return raw;
+        }
+    }
+}

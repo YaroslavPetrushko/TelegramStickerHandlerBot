@@ -13,6 +13,9 @@ public class UpdateHandler
     private readonly UserSettingsService _userSettingsService;
     private readonly ILogger<UpdateHandler> _logger;
 
+    // Limit concurrent FFmpeg processes to protect CPU from overload
+    private readonly SemaphoreSlim _ffmpegSemaphore = new(2, 2);
+
     public UpdateHandler(
         ITelegramBotClient bot, 
         FFmpegService ffmpegService, 
@@ -40,14 +43,27 @@ public class UpdateHandler
 
         var chatId = message.Chat.Id;
         var userId = message.From?.Id ?? 0;
+
+        // Startup/Offline message filtering: Ignore messages older than 5 minutes
+        var messageAge = DateTime.UtcNow - message.Date.ToUniversalTime();
+        if (messageAge > TimeSpan.FromMinutes(5))
+        {
+            _logger.LogInformation("Discarded offline update {UpdateId} from chat {ChatId} because it is older than 5 minutes ({AgeMinutes:F1}m).", 
+                update.Id, chatId, messageAge.TotalMinutes);
+            return;
+        }
+
         _logger.LogInformation("Received message '{MessageType}' from chat {ChatId}", message.Type, chatId);
+
+        // Retrieve user settings
+        var settings = _userSettingsService.GetSettings(userId);
 
         // Handle text commands
         if (message.Text is { } text)
         {
             if (text.StartsWith("/start"))
             {
-                await SendInstructionsAsync(chatId, cancellationToken);
+                await SendInstructionsAsync(chatId, settings.Language, cancellationToken);
                 return;
             }
             if (text.StartsWith("/settings"))
@@ -102,6 +118,22 @@ public class UpdateHandler
         }
         else if (message.Sticker is { } sticker)
         {
+            
+            // Check if sticker reformatting is disabled
+            if (!settings.ReformatStickers)
+            {
+                if (message.Chat.Type == ChatType.Private)
+                {
+                    await _bot.SendMessage(
+                        chatId: chatId,
+                        text: Localization.Get("ReformatDisabledNotice", settings.Language),
+                        replyParameters: new ReplyParameters { MessageId = message.Id },
+                        cancellationToken: cancellationToken
+                    );
+                }
+                return;
+            }
+
             fileId = sticker.FileId;
             if (sticker.IsVideo)
             {
@@ -112,7 +144,7 @@ public class UpdateHandler
             {
                 await _bot.SendMessage(
                     chatId: chatId,
-                    text: "⚠️ Анімовані стікери (.tgs) не підтримуються. Будь ласка, надішліть відеостікер (.webm) або звичайний стікер (.webp).",
+                    text: Localization.Get("AnimatedStickerWarning", settings.Language),
                     replyParameters: new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
                 );
@@ -131,7 +163,7 @@ public class UpdateHandler
             {
                 await _bot.SendMessage(
                     chatId: chatId,
-                    text: "👋 Надішліть мені фото, відео, GIF або стікер, і я реформатую його у відеостікер WebM! Ви також можете змінити налаштування за допомогою /settings.",
+                    text: Localization.Get("FallbackPrompt", settings.Language),
                     replyParameters: new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
                 );
@@ -139,11 +171,19 @@ public class UpdateHandler
             return;
         }
 
-        // Process the media file with user settings
-        await ProcessMediaToStickerAsync(chatId, userId, message.Id, fileId, isPhoto, extension, cancellationToken);
+        // Process the media file with user settings and concurrency throttling
+        await ProcessMediaToStickerAsync(chatId, userId, message.Id, fileId, isPhoto, extension, settings, cancellationToken);
     }
 
-    private async Task ProcessMediaToStickerAsync(long chatId, long userId, int messageId, string fileId, bool isPhoto, string extension, CancellationToken cancellationToken)
+    private async Task ProcessMediaToStickerAsync(
+        long chatId, 
+        long userId, 
+        int messageId, 
+        string fileId, 
+        bool isPhoto, 
+        string extension, 
+        UserSettings settings,
+        CancellationToken cancellationToken)
     {
         Message? progressMessage = null;
         string? tempInputPath = null;
@@ -153,7 +193,7 @@ public class UpdateHandler
         {
             progressMessage = await _bot.SendMessage(
                 chatId: chatId,
-                text: "⏳ Завантаження та обробка медіа... Зачекайте хвилинку.",
+                text: Localization.Get("Processing", settings.Language),
                 replyParameters: new ReplyParameters { MessageId = messageId },
                 cancellationToken: cancellationToken
             );
@@ -161,7 +201,7 @@ public class UpdateHandler
             var file = await _bot.GetFile(fileId, cancellationToken);
             if (string.IsNullOrEmpty(file.FilePath))
             {
-                throw new Exception("Не вдалося отримати шлях до файлу від Telegram.");
+                throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
             }
 
             var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
@@ -175,17 +215,28 @@ public class UpdateHandler
                 await _bot.DownloadFile(file.FilePath, inputFs, cancellationToken);
             }
 
-            // Retrieve user settings
-            var settings = _userSettingsService.GetSettings(userId);
+            // Limit concurrent encodes globally using Semaphore
+            _logger.LogInformation("Chat {ChatId} waiting for FFmpeg queue slot...", chatId);
+            await _ffmpegSemaphore.WaitAsync(cancellationToken);
+            _logger.LogInformation("Chat {ChatId} acquired FFmpeg slot. Starting encode.", chatId);
 
-            // Convert to WebM using FFmpeg
-            await _ffmpegService.ConvertToWebmStickerAsync(
-                tempInputPath, 
-                tempOutputPath, 
-                isPhoto, 
-                settings.LongVideo, 
-                settings.Corners, 
-                cancellationToken);
+            try
+            {
+                // Convert to WebM using FFmpeg
+                await _ffmpegService.ConvertToWebmStickerAsync(
+                    tempInputPath, 
+                    tempOutputPath, 
+                    isPhoto, 
+                    settings.LongVideo, 
+                    settings.Corners, 
+                    cancellationToken);
+            }
+            finally
+            {
+                // Release the slot immediately after encoding finishes
+                _ffmpegSemaphore.Release();
+                _logger.LogInformation("Chat {ChatId} released FFmpeg slot.", chatId);
+            }
 
             // Send WebM as sticker
             using (var outputFs = new FileStream(tempOutputPath, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -204,7 +255,7 @@ public class UpdateHandler
         {
             _logger.LogError(ex, "Error processing sticker for chat {ChatId}, message {MessageId}", chatId, messageId);
 
-            string errorUserMsg = $"❌ Виникла помилка під час обробки медіа:\n{ex.Message}";
+            string errorUserMsg = Localization.Format("ErrorProcessing", settings.Language, ex.Message);
             
             if (progressMessage != null)
             {
@@ -245,39 +296,57 @@ public class UpdateHandler
     {
         var settings = _userSettingsService.GetSettings(userId);
 
-        string cornersText = settings.Corners switch
+        string langValueText = settings.Language switch
         {
-            CornerRadius.None => "Ні (гострі кути)",
-            CornerRadius.Small => "Мале (20px)",
-            CornerRadius.Medium => "Середнє (40px)",
-            CornerRadius.Large => "Велике (80px)",
-            CornerRadius.Circle => "Кругле (Еліпс)",
-            _ => "Невідомо"
+            BotLanguage.UA => "Українська 🇺🇦",
+            BotLanguage.ENG => "English 🇬🇧",
+            _ => "Unknown"
         };
 
-        string longVideoText = settings.LongVideo switch
+        string cornersValueText = settings.Corners switch
         {
-            LongVideoAction.Trim => "Обрізати перші 3 секунди",
-            LongVideoAction.Compress => "Зберегти всю тривалість та стиснути розмір",
-            _ => "Невідомо"
+            CornerRadius.None => Localization.Get("CornersNone", settings.Language),
+            CornerRadius.Small => Localization.Get("CornersSmall", settings.Language),
+            CornerRadius.Medium => Localization.Get("CornersMedium", settings.Language),
+            CornerRadius.Large => Localization.Get("CornersLarge", settings.Language),
+            CornerRadius.Circle => Localization.Get("CornersCircle", settings.Language),
+            _ => "Unknown"
         };
 
-        string text = 
-            "⚙️ *Налаштування створення стікерів*\n\n" +
-            $"• *Довге відео:* {longVideoText}\n" +
-            $"• *Заокруглення кутів:* {cornersText}\n\n" +
-            "Виберіть опцію нижче для зміни:";
+        string longVideoValueText = settings.LongVideo switch
+        {
+            LongVideoAction.Trim => Localization.Get("LongVideoTrim", settings.Language),
+            LongVideoAction.Compress => Localization.Get("LongVideoCompress", settings.Language),
+            _ => "Unknown"
+        };
+
+        string reformatValueText = settings.ReformatStickers 
+            ? Localization.Get("ReformatEnabled", settings.Language) 
+            : Localization.Get("ReformatDisabled", settings.Language);
+
+        string text = Localization.Format(
+            "SettingsTitle", 
+            settings.Language, 
+            langValueText, 
+            longVideoValueText, 
+            cornersValueText, 
+            reformatValueText);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             new[]
             {
-                InlineKeyboardButton.WithCallbackData("⏱️ Довге відео", "set_menu:duration"),
-                InlineKeyboardButton.WithCallbackData("📐 Заокруглення кутів", "set_menu:corners")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnLongVideo", settings.Language), "set_menu:duration"),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnCorners", settings.Language), "set_menu:corners")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData("❌ Закрити", "set_close")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnReformat", settings.Language), "set_menu:reformat"),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnLanguage", settings.Language), "set_menu:language")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.Language), "set_close")
             }
         });
 
@@ -318,6 +387,7 @@ public class UpdateHandler
         }
 
         _logger.LogInformation("Callback query '{Data}' received from user {UserId}", data, userId);
+        var settings = _userSettingsService.GetSettings(userId);
 
         if (data == "set_close")
         {
@@ -342,26 +412,21 @@ public class UpdateHandler
 
         if (data == "set_menu:duration")
         {
-            var settings = _userSettingsService.GetSettings(userId);
             string activeTrim = settings.LongVideo == LongVideoAction.Trim ? " ✅" : "";
             string activeCompress = settings.LongVideo == LongVideoAction.Compress ? " ✅" : "";
 
-            string text = 
-                "⏱️ *Дія для довгих відео (> 3с)*\n\n" +
-                "Виберіть як бот має поводитись з відео, тривалість яких перевищує 3 секунди:\n\n" +
-                "• *Обрізати:* виріжеться лише перші 3 секунди з високою якістю.\n" +
-                "• *Стиснути:* збережеться повна тривалість (до 10 секунд), але файл буде автоматично сильно стиснений, щоб вміститись у ліміт 256 KB.";
+            string text = Localization.Get("SubLongVideoTitle", settings.Language);
 
             var keyboard = new InlineKeyboardMarkup(new[]
             {
                 new[]
                 {
-                    InlineKeyboardButton.WithCallbackData($"✂️ Обрізати до 3с{activeTrim}", "set_val:dur:trim"),
-                    InlineKeyboardButton.WithCallbackData($"📦 Стиснути{activeCompress}", "set_val:dur:compress")
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptTrim", settings.Language)}{activeTrim}", "set_val:dur:trim"),
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompress", settings.Language)}{activeCompress}", "set_val:dur:compress")
                 },
                 new[]
                 {
-                    InlineKeyboardButton.WithCallbackData("🔙 Назад", "set_menu:main")
+                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
                 }
             });
 
@@ -379,34 +444,97 @@ public class UpdateHandler
 
         if (data == "set_menu:corners")
         {
-            var settings = _userSettingsService.GetSettings(userId);
             string activeNone = settings.Corners == CornerRadius.None ? " ✅" : "";
             string activeSmall = settings.Corners == CornerRadius.Small ? " ✅" : "";
             string activeMedium = settings.Corners == CornerRadius.Medium ? " ✅" : "";
             string activeLarge = settings.Corners == CornerRadius.Large ? " ✅" : "";
             string activeCircle = settings.Corners == CornerRadius.Circle ? " ✅" : "";
 
-            string text = "📐 *Заокруглення кутів відеостікера*\n\nВиберіть бажаний радіус заокруглення кутів:";
+            string text = Localization.Get("SubCornersTitle", settings.Language);
 
             var keyboard = new InlineKeyboardMarkup(new[]
             {
                 new[]
                 {
-                    InlineKeyboardButton.WithCallbackData($"⬜ Ні{activeNone}", "set_val:cor:none"),
-                    InlineKeyboardButton.WithCallbackData($"▫️ Мале{activeSmall}", "set_val:cor:small")
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptNone", settings.Language)}{activeNone}", "set_val:cor:none"),
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptSmall", settings.Language)}{activeSmall}", "set_val:cor:small")
                 },
                 new[]
                 {
-                    InlineKeyboardButton.WithCallbackData($"◽ Середнє{activeMedium}", "set_val:cor:medium"),
-                    InlineKeyboardButton.WithCallbackData($"◻️ Велике{activeLarge}", "set_val:cor:large")
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptMedium", settings.Language)}{activeMedium}", "set_val:cor:medium"),
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptLarge", settings.Language)}{activeLarge}", "set_val:cor:large")
                 },
                 new[]
                 {
-                    InlineKeyboardButton.WithCallbackData($"⚫ Коло (Еліпс){activeCircle}", "set_val:cor:circle")
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCircle", settings.Language)}{activeCircle}", "set_val:cor:circle")
                 },
                 new[]
                 {
-                    InlineKeyboardButton.WithCallbackData("🔙 Назад", "set_menu:main")
+                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+                }
+            });
+
+            await _bot.EditMessageText(
+                chatId: chatId,
+                messageId: messageId,
+                text: text,
+                parseMode: ParseMode.Markdown,
+                replyMarkup: keyboard,
+                cancellationToken: cancellationToken
+            );
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
+        if (data == "set_menu:reformat")
+        {
+            string activeOn = settings.ReformatStickers ? " ✅" : "";
+            string activeOff = !settings.ReformatStickers ? " ✅" : "";
+
+            string text = Localization.Get("SubReformatTitle", settings.Language);
+
+            var keyboard = new InlineKeyboardMarkup(new[]
+            {
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptEnabled", settings.Language)}{activeOn}", "set_val:ref:on"),
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptDisabled", settings.Language)}{activeOff}", "set_val:ref:off")
+                },
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+                }
+            });
+
+            await _bot.EditMessageText(
+                chatId: chatId,
+                messageId: messageId,
+                text: text,
+                parseMode: ParseMode.Markdown,
+                replyMarkup: keyboard,
+                cancellationToken: cancellationToken
+            );
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
+        if (data == "set_menu:language")
+        {
+            string activeUa = settings.Language == BotLanguage.UA ? " ✅" : "";
+            string activeEng = settings.Language == BotLanguage.ENG ? " ✅" : "";
+
+            string text = Localization.Get("SubLangTitle", settings.Language);
+
+            var keyboard = new InlineKeyboardMarkup(new[]
+            {
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData($"Українська 🇺🇦{activeUa}", "set_val:lng:ua"),
+                    InlineKeyboardButton.WithCallbackData($"English 🇬🇧{activeEng}", "set_val:lng:eng")
+                },
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
                 }
             });
 
@@ -452,12 +580,36 @@ public class UpdateHandler
                         _ => s.Corners
                     };
                 }
+                else if (category == "ref")
+                {
+                    s.ReformatStickers = value switch
+                    {
+                        "on" => true,
+                        "off" => false,
+                        _ => s.ReformatStickers
+                    };
+                }
+                else if (category == "lng")
+                {
+                    s.Language = value switch
+                    {
+                        "ua" => BotLanguage.UA,
+                        "eng" => BotLanguage.ENG,
+                        _ => s.Language
+                    };
+                }
             });
 
-            // Redirect back to the active sub-menu to show updated checkmark
-            string redirectMenu = category == "dur" ? "set_menu:duration" : "set_menu:corners";
+            // Redirect route to display updated settings checkbox
+            string redirectMenu = category switch
+            {
+                "dur" => "set_menu:duration",
+                "cor" => "set_menu:corners",
+                "ref" => "set_menu:reformat",
+                "lng" => "set_menu:language",
+                _ => "set_menu:main"
+            };
             
-            // Invoke query handler with updated route
             var fakeQuery = new CallbackQuery
             {
                 Id = query.Id,
@@ -492,18 +644,9 @@ public class UpdateHandler
         }
     }
 
-    private async Task SendInstructionsAsync(long chatId, CancellationToken cancellationToken)
+    private async Task SendInstructionsAsync(long chatId, BotLanguage language, CancellationToken cancellationToken)
     {
-        string instructions = 
-            "🎬 *Telegram Media Encoder Bot*\n\n" +
-            "Я можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF!\n\n" +
-            "👉 *Як користуватись:*\n" +
-            "1. Надішліть мені будь-яке фото, відео або GIF анімацію.\n" +
-            "2. Я завантажу її, оптимізую розмір (до 512px) та заокруглю кути (якщо налаштовано).\n" +
-            "3. Поверну результат як готовий відеостікер!\n\n" +
-            "⚙️ *Налаштування:*\n" +
-            "Використовуйте команду /settings для налаштування поведінки з довгими відео та радіусу заокруглення кутів.";
-
+        string instructions = Localization.Get("Welcome", language);
         await _bot.SendMessage(
             chatId: chatId,
             text: instructions,

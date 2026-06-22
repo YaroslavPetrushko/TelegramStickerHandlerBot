@@ -32,7 +32,7 @@ public class BotBackgroundService : BackgroundService
             var receiverOptions = new ReceiverOptions
             {
                 AllowedUpdates = new[] { UpdateType.Message, UpdateType.CallbackQuery },
-                DropPendingUpdates = true // Drop updates that were sent when bot was offline
+                DropPendingUpdates = false // Process updates that were sent when bot was offline
             };
 
             // Start receiving updates

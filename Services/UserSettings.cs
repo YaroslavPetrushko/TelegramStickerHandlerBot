@@ -1,5 +1,11 @@
 namespace TelegramHandlerBot.Services;
 
+public enum BotLanguage
+{
+    UA,
+    ENG
+}
+
 public enum LongVideoAction
 {
     Trim,       // Trim video to first 3s
@@ -20,4 +26,6 @@ public class UserSettings
     public long UserId { get; set; }
     public LongVideoAction LongVideo { get; set; } = LongVideoAction.Compress;
     public CornerRadius Corners { get; set; } = CornerRadius.None;
+    public BotLanguage Language { get; set; } = BotLanguage.UA;
+    public bool ReformatStickers { get; set; } = true;
 }
