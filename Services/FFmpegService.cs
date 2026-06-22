@@ -129,10 +129,11 @@ public class FFmpegService
         // Build dynamic filters
         var filterList = new List<string>
         {
+            // Force conversion to transparent pixel format first to preserve transparency during scaling
+            "format=yuva420p",
             // Scale so that the largest side is exactly 512px, other side is even and <= 512px
             "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'",
-            "fps=30",
-            "format=yuva420p"
+            "fps=30"
         };
 
         // Apply corners rounding using geq filter to manipulate alpha channel
@@ -153,13 +154,14 @@ public class FFmpegService
         string arguments;
         if (isPhoto)
         {
-            // For photo, we loop the image for 3 seconds
-            arguments = $"-loop 1 -i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -b:v 200K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
+            // For photo, we loop the image for 3 seconds with Constrained Quality mode (CRF 24, max 300K)
+            arguments = $"-loop 1 -i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
         }
         else
         {
-            // For video, we encode with the dynamically calculated duration and bitrate
-            arguments = $"-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -b:v {bitrateKbps}K -pix_fmt yuva420p -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
+            // For video, we encode with dynamic bitrate capping, Constrained Quality mode, fixed 1s keyframe interval and optimized speed preset
+            int crf = (duration <= 3.0) ? 24 : 32;
+            arguments = $"-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
         }
 
         var startInfo = new ProcessStartInfo
