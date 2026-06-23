@@ -126,10 +126,11 @@ public class FFmpegService
         bool isPhoto, 
         LongVideoAction longVideo,
         CornerRadius corners,
+        GifBackground removeGifBg,
         CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Converting {InputPath} to WebM sticker at {OutputPath}. IsPhoto: {IsPhoto}, LongVideoAction: {LongVideo}, Corners: {Corners}", 
-            inputPath, outputPath, isPhoto, longVideo, corners);
+        _logger.LogInformation("Converting {InputPath} to WebM sticker at {OutputPath}. IsPhoto: {IsPhoto}, LongVideoAction: {LongVideo}, Corners: {Corners}, RemoveGifBg: {RemoveGifBg}", 
+            inputPath, outputPath, isPhoto, longVideo, corners, removeGifBg);
 
         string effectiveInputPath = inputPath;
         string? tempPngPath = null;
@@ -262,10 +263,21 @@ public class FFmpegService
                 var filterList = new List<string>
                 {
                     // Force conversion to transparent pixel format first to preserve transparency during scaling
-                    "format=yuva420p",
-                    // Scale so that the largest side is exactly 512px, other side is even and <= 512px
-                    "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'"
+                    "format=yuva420p"
                 };
+
+                if (removeGifBg == GifBackground.Black)
+                {
+                    // colorkey=color:similarity:blend
+                    filterList.Add("colorkey=black:0.05:0.05");
+                }
+                else if (removeGifBg == GifBackground.White)
+                {
+                    filterList.Add("colorkey=white:0.05:0.05");
+                }
+
+                // Scale so that the largest side is exactly 512px, other side is even and <= 512px
+                filterList.Add("scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'");
 
                 if (speedupFactor > 1.01)
                 {

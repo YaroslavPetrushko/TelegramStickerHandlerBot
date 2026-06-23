@@ -23,6 +23,13 @@ public enum CornerRadius
     Circle = 999
 }
 
+public enum GifBackground
+{
+    None,
+    Black,
+    White
+}
+
 public class UserSettings
 {
     public long UserId { get; set; }
@@ -30,4 +37,5 @@ public class UserSettings
     public CornerRadius Corners { get; set; } = CornerRadius.None;
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;
+    public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
 }

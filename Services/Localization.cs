@@ -33,8 +33,8 @@ public static class Localization
             { BotLanguage.ENG, "❌ An error occurred while processing media:\n{0}" }
         }},
         { "SettingsTitle", new() {
-            { BotLanguage.UA, "⚙️ *Налаштування створення стікерів*\n\n• *Мова (Language):* {0}\n• *Довге відео:* {1}\n• *Заокруглення кутів:* {2}\n• *Реформатування стікерів:* {3}\n\nВиберіть опцію нижче для зміни:" },
-            { BotLanguage.ENG, "⚙️ *Sticker Creation Settings*\n\n• *Language:* {0}\n• *Long video:* {1}\n• *Corner rounding:* {2}\n• *Sticker reformatting:* {3}\n\nSelect an option below to change:" }
+            { BotLanguage.UA, "⚙️ *Налаштування створення стікерів*\n\n• *Мова (Language):* {0}\n• *Довге відео:* {1}\n• *Заокруглення кутів:* {2}\n• *Реформатування стікерів:* {3}\n• *Видалення фону:* {4}\n\nВиберіть опцію нижче для зміни:" },
+            { BotLanguage.ENG, "⚙️ *Sticker Creation Settings*\n\n• *Language:* {0}\n• *Long video:* {1}\n• *Corner rounding:* {2}\n• *Sticker reformatting:* {3}\n• *Background removal:* {4}\n\nSelect an option below to change:" }
         }},
         // Options strings
         { "LangUA", new() { { BotLanguage.UA, "Українська 🇺🇦" }, { BotLanguage.ENG, "Ukrainian 🇺🇦" } }},
@@ -87,7 +87,27 @@ public static class Localization
         { "SubLangTitle", new() {
             { BotLanguage.UA, "🌐 *Вибір мови бота / Language selection*\n\nВиберіть мову спілкування з ботом:" },
             { BotLanguage.ENG, "🌐 *Choose Bot Language / Вибір мови*\n\nSelect the communication language for the bot:" }
-        }}
+        }},
+        // Spoofing settings
+        { "SpoofEnabled", new() { { BotLanguage.UA, "Увімкнено (Обхід)" }, { BotLanguage.ENG, "Enabled (Bypass)" } }},
+        { "SpoofDisabled", new() { { BotLanguage.UA, "Вимкнено" }, { BotLanguage.ENG, "Disabled" } }},
+        { "BtnSpoof", new() { { BotLanguage.UA, "⏳ Спуфінг 3с" }, { BotLanguage.ENG, "⏳ 3s Spoofing" } }},
+        { "SubSpoofTitle", new() {
+            { BotLanguage.UA, "⏳ *Обхід ліміту 3с (Спуфінг тривалості в WebM)*\n\nЯкщо увімкнено, бот перезапише метадані тривалості у файлі WebM на 2.99с, при цьому збережеться оригінальне відео (до 10с чи 30с відповідно до ваших налаштувань).\nЦе дозволяє офіційному боту @Stickers прийняти стікер.\n\n⚠️ *Увага:* Спуфлені стікери можуть програватися некоректно на деяких пристроях/клієнтах Telegram або згодом видалятися сервером." },
+            { BotLanguage.ENG, "⏳ *Bypass 3s limit (WebM duration spoofing)*\n\nIf enabled, the bot will overwrite the duration metadata in the WebM file to 2.99s, while keeping the actual video data untouched (up to 10s or 30s as configured).\nThis allows the official @Stickers bot to accept the sticker.\n\n⚠️ *Warning:* Spoofed stickers might loop incorrectly on some Telegram clients/devices or get removed by the server in the future." }
+        }},
+        // Background removal
+        { "BtnRemoveBg", new() { { BotLanguage.UA, "🧼 Видалення фону" }, { BotLanguage.ENG, "🧼 Remove Background" } }},
+        { "SubRemoveBgTitle", new() {
+            { BotLanguage.UA, "🧼 *Видалення фону (хромакей)*\n\nКоли Telegram конвертує анімації (GIF) з прозорістю, вони втрачають прозорість і отримають чорний або білий фон.\nВиберіть колір фону, який бот має видалити (зробити прозорим) при створенні стікера:" },
+            { BotLanguage.ENG, "🧼 *Background Removal (Chroma Key)*\n\nWhen Telegram converts transparent GIFs, they lose transparency and get a black or white background.\nSelect which background color the bot should remove (make transparent) when creating the sticker:" }
+        }},
+        { "BtnBgNone", new() { { BotLanguage.UA, "⚪ Ні (зберегти)" }, { BotLanguage.ENG, "⚪ None (keep)" } }},
+        { "BtnBgBlack", new() { { BotLanguage.UA, "⚫ Чорний фон" }, { BotLanguage.ENG, "⚫ Black background" } }},
+        { "BtnBgWhite", new() { { BotLanguage.UA, "⚪ Білий фон" }, { BotLanguage.ENG, "⚪ White background" } }},
+        { "BgNone", new() { { BotLanguage.UA, "Ні" }, { BotLanguage.ENG, "None" } }},
+        { "BgBlack", new() { { BotLanguage.UA, "Чорний" }, { BotLanguage.ENG, "Black" } }},
+        { "BgWhite", new() { { BotLanguage.UA, "Білий" }, { BotLanguage.ENG, "White" } }}
     };
 
     public static string Get(string key, BotLanguage lang)

@@ -105,12 +105,19 @@ public class UpdateHandler
         {
             fileId = animation.FileId;
             isPhoto = false;
-            extension = ".mp4";
+            extension = (animation.MimeType ?? "").Contains("gif") ? ".gif" : ".mp4";
         }
         else if (message.Document is { } document)
         {
             var mime = document.MimeType ?? "";
-            if (mime.StartsWith("image/"))
+            var fileName = document.FileName ?? "";
+            if (mime.Contains("gif") || fileName.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+            {
+                fileId = document.FileId;
+                isPhoto = false;
+                extension = ".gif";
+            }
+            else if (mime.StartsWith("image/"))
             {
                 fileId = document.FileId;
                 isPhoto = true;
@@ -125,18 +132,12 @@ public class UpdateHandler
         }
         else if (message.Sticker is { } sticker)
         {
-            
             // Check if sticker reformatting is disabled
             if (!settings.ReformatStickers)
             {
                 if (message.Chat.Type == ChatType.Private)
                 {
-                    await _bot.SendMessage(
-                        chatId: chatId,
-                        text: Localization.Get("ReformatDisabledNotice", settings.Language),
-                        replyParameters: new ReplyParameters { MessageId = message.Id },
-                        cancellationToken: cancellationToken
-                    );
+                    await FetchAndSendOriginalStickerAsync(chatId, message.Id, sticker, settings, cancellationToken);
                 }
                 return;
             }
@@ -236,6 +237,7 @@ public class UpdateHandler
                     isPhoto, 
                     settings.LongVideo, 
                     settings.Corners, 
+                    settings.RemoveGifBackground,
                     cancellationToken);
             }
             finally
@@ -333,13 +335,22 @@ public class UpdateHandler
             ? Localization.Get("ReformatEnabled", settings.Language) 
             : Localization.Get("ReformatDisabled", settings.Language);
 
+        string removeBgValueText = settings.RemoveGifBackground switch
+        {
+            GifBackground.None => Localization.Get("BgNone", settings.Language),
+            GifBackground.Black => Localization.Get("BgBlack", settings.Language),
+            GifBackground.White => Localization.Get("BgWhite", settings.Language),
+            _ => "Unknown"
+        };
+
         string text = Localization.Format(
             "SettingsTitle", 
             settings.Language, 
             langValueText, 
             longVideoValueText, 
             cornersValueText, 
-            reformatValueText);
+            reformatValueText,
+            removeBgValueText);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
@@ -352,6 +363,10 @@ public class UpdateHandler
             {
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnReformat", settings.Language), "set_menu:reformat"),
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnLanguage", settings.Language), "set_menu:language")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnRemoveBg", settings.Language), "set_menu:removebg")
             },
             new[]
             {
@@ -566,6 +581,43 @@ public class UpdateHandler
             return;
         }
 
+        if (data == "set_menu:removebg")
+        {
+            string activeNone = settings.RemoveGifBackground == GifBackground.None ? " ✅" : "";
+            string activeBlack = settings.RemoveGifBackground == GifBackground.Black ? " ✅" : "";
+            string activeWhite = settings.RemoveGifBackground == GifBackground.White ? " ✅" : "";
+
+            string text = Localization.Get("SubRemoveBgTitle", settings.Language);
+
+            var keyboard = new InlineKeyboardMarkup(new[]
+            {
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgNone", settings.Language)}{activeNone}", "set_val:bg:none")
+                },
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgBlack", settings.Language)}{activeBlack}", "set_val:bg:black"),
+                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgWhite", settings.Language)}{activeWhite}", "set_val:bg:white")
+                },
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+                }
+            });
+
+            await _bot.EditMessageText(
+                chatId: chatId,
+                messageId: messageId,
+                text: text,
+                parseMode: ParseMode.Markdown,
+                replyMarkup: keyboard,
+                cancellationToken: cancellationToken
+            );
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
         // Handle value updates
         if (data.StartsWith("set_val:"))
         {
@@ -616,6 +668,16 @@ public class UpdateHandler
                         _ => s.Language
                     };
                 }
+                else if (category == "bg")
+                {
+                    s.RemoveGifBackground = value switch
+                    {
+                        "none" => GifBackground.None,
+                        "black" => GifBackground.Black,
+                        "white" => GifBackground.White,
+                        _ => s.RemoveGifBackground
+                    };
+                }
             });
 
             // Redirect route to display updated settings checkbox
@@ -625,6 +687,7 @@ public class UpdateHandler
                 "cor" => "set_menu:corners",
                 "ref" => "set_menu:reformat",
                 "lng" => "set_menu:language",
+                "bg" => "set_menu:removebg",
                 _ => "set_menu:main"
             };
             
@@ -644,6 +707,105 @@ public class UpdateHandler
     }
 
     #endregion
+
+    private async Task FetchAndSendOriginalStickerAsync(
+        long chatId, 
+        int messageId, 
+        Sticker sticker, 
+        UserSettings settings, 
+        CancellationToken cancellationToken)
+    {
+        Message? progressMessage = null;
+        string? tempPath = null;
+
+        try
+        {
+            progressMessage = await _bot.SendMessage(
+                chatId: chatId,
+                text: Localization.Get("Processing", settings.Language),
+                replyParameters: new ReplyParameters { MessageId = messageId },
+                cancellationToken: cancellationToken
+            );
+
+            var file = await _bot.GetFile(sticker.FileId, cancellationToken);
+            if (string.IsNullOrEmpty(file.FilePath))
+            {
+                throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
+            }
+
+            var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
+            Directory.CreateDirectory(tempDir);
+
+            string fileExtension = sticker.IsVideo ? ".webm" : (sticker.IsAnimated ? ".tgs" : ".webp");
+            string fileName = $"sticker{fileExtension}";
+            tempPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{fileExtension}");
+
+            using (var inputFs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await _bot.DownloadFile(file.FilePath, inputFs, cancellationToken);
+            }
+
+            using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (sticker.IsVideo)
+                {
+                    await _bot.SendVideo(
+                        chatId: chatId,
+                        video: InputFile.FromStream(outputFs, fileName),
+                        replyParameters: new ReplyParameters { MessageId = messageId },
+                        cancellationToken: cancellationToken
+                    );
+                }
+                else
+                {
+                    await _bot.SendDocument(
+                        chatId: chatId,
+                        document: InputFile.FromStream(outputFs, fileName),
+                        replyParameters: new ReplyParameters { MessageId = messageId },
+                        cancellationToken: cancellationToken
+                    );
+                }
+            }
+
+            await _bot.DeleteMessage(chatId, progressMessage.Id, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error fetching original sticker for chat {ChatId}, message {MessageId}", chatId, messageId);
+
+            string errorUserMsg = Localization.Format("ErrorProcessing", settings.Language, ex.Message);
+            
+            if (progressMessage != null)
+            {
+                try
+                {
+                    await _bot.EditMessageText(
+                        chatId: chatId,
+                        messageId: progressMessage.Id,
+                        text: errorUserMsg,
+                        cancellationToken: cancellationToken
+                    );
+                }
+                catch (Exception editEx)
+                {
+                    _logger.LogError(editEx, "Failed to edit progress message to display error.");
+                }
+            }
+            else
+            {
+                await _bot.SendMessage(
+                    chatId: chatId,
+                    text: errorUserMsg,
+                    replyParameters: new ReplyParameters { MessageId = messageId },
+                    cancellationToken: cancellationToken
+                );
+            }
+        }
+        finally
+        {
+            TryDeleteFile(tempPath);
+        }
+    }
 
     private void TryDeleteFile(string? path)
     {
