@@ -745,9 +745,9 @@ public class UpdateHandler
                 await _bot.DownloadFile(file.FilePath, inputFs, cancellationToken);
             }
 
-            using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            if (sticker.IsVideo)
             {
-                if (sticker.IsVideo)
+                using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     await _bot.SendVideo(
                         chatId: chatId,
@@ -756,7 +756,10 @@ public class UpdateHandler
                         cancellationToken: cancellationToken
                     );
                 }
-                else
+            }
+            else if (sticker.IsAnimated)
+            {
+                using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     await _bot.SendDocument(
                         chatId: chatId,
@@ -764,6 +767,28 @@ public class UpdateHandler
                         replyParameters: new ReplyParameters { MessageId = messageId },
                         cancellationToken: cancellationToken
                     );
+                }
+            }
+            else
+            {
+                // Static webp sticker -> convert to png and send as photo
+                string tempPngPath = Path.Combine(tempDir, $"{Guid.NewGuid()}.png");
+                try
+                {
+                    await _ffmpegService.ConvertToPngAsync(tempPath, tempPngPath, cancellationToken);
+                    using (var pngFs = new FileStream(tempPngPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        await _bot.SendDocument(
+                            chatId: chatId,
+                            document: InputFile.FromStream(pngFs, "photo.png"),
+                            replyParameters: new ReplyParameters { MessageId = messageId },
+                            cancellationToken: cancellationToken
+                        );
+                    }
+                }
+                finally
+                {
+                    TryDeleteFile(tempPngPath);
                 }
             }
 

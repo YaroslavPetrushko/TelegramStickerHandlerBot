@@ -429,4 +429,25 @@ public class FFmpegService
             }
         }
     }
+
+    public async Task ConvertToPngAsync(string inputPath, string outputPath, CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            Arguments = $"-i \"{inputPath}\" -pix_fmt rgba -y \"{outputPath}\"",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        using var process = new Process { StartInfo = startInfo };
+        process.Start();
+        await process.WaitForExitAsync(cancellationToken);
+        if (process.ExitCode != 0)
+        {
+            throw new Exception($"FFmpeg failed to convert WebP to PNG with exit code {process.ExitCode}");
+        }
+    }
 }
