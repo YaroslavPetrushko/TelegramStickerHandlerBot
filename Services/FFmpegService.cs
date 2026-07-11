@@ -36,17 +36,27 @@ public class FFmpegService
         _logger.LogInformation("FFmpeg service initialized. FFmpeg path: {FFmpegPath}", _ffmpegPath);
     }
 
-    public async Task<double> GetVideoDurationAsync(string inputPath, CancellationToken cancellationToken)
+    private string GetFfprobePath()
     {
-        var ffprobePath = Path.Combine(Path.GetDirectoryName(_ffmpegPath)!, "ffprobe.exe");
+        var ffmpegDir = Path.GetDirectoryName(_ffmpegPath);
+        var ffprobePath = !string.IsNullOrEmpty(ffmpegDir)
+            ? Path.Combine(ffmpegDir, "ffprobe.exe")
+            : "ffprobe";
+
         if (!File.Exists(ffprobePath))
         {
             ffprobePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffprobe.exe");
         }
         if (!File.Exists(ffprobePath))
         {
-            ffprobePath = "ffprobe"; // Fallback to PATH
+            ffprobePath = "ffprobe";
         }
+        return ffprobePath;
+    }
+
+    public async Task<double> GetVideoDurationAsync(string inputPath, CancellationToken cancellationToken)
+    {
+        var ffprobePath = GetFfprobePath();
 
         var startInfo = new ProcessStartInfo
         {
@@ -80,15 +90,7 @@ public class FFmpegService
 
     public async Task<string> GetVideoCodecAsync(string inputPath, CancellationToken cancellationToken)
     {
-        var ffprobePath = Path.Combine(Path.GetDirectoryName(_ffmpegPath)!, "ffprobe.exe");
-        if (!File.Exists(ffprobePath))
-        {
-            ffprobePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffprobe.exe");
-        }
-        if (!File.Exists(ffprobePath))
-        {
-            ffprobePath = "ffprobe";
-        }
+        var ffprobePath = GetFfprobePath();
 
         var startInfo = new ProcessStartInfo
         {
