@@ -16,7 +16,7 @@ public class UpdateHandler
     private readonly ILogger<UpdateHandler> _logger;
 
     // Limit concurrent FFmpeg processes to protect CPU from overload
-    private readonly SemaphoreSlim _ffmpegSemaphore = new(2, 2);
+    private readonly SemaphoreSlim _ffmpegSemaphore;
 
     // Per-user sequential media processing queues (rate limiting)
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, UserMediaQueue> _userQueues = new();
@@ -33,6 +33,9 @@ public class UpdateHandler
         _userSettingsService = userSettingsService;
         _botSettings = botSettings.Value;
         _logger = logger;
+
+        int maxEncodes = _botSettings.MaxConcurrentEncodes > 0 ? _botSettings.MaxConcurrentEncodes : 2;
+        _ffmpegSemaphore = new SemaphoreSlim(maxEncodes, maxEncodes);
     }
 
     public async Task HandleUpdateAsync(Update update, CancellationToken cancellationToken)

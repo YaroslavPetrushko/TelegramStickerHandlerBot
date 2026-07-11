@@ -6,4 +6,5 @@ public class BotSettings
     public string BotUsername { get; set; } = string.Empty;
     public string AdminId { get; set; } = string.Empty;
     public int OfflineMessageLimitMinutes { get; set; } = 5;
+    public int MaxConcurrentEncodes { get; set; } = 2;
 }
