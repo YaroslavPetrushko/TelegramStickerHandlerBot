@@ -622,6 +622,11 @@ public class UpdateHandler
         if (data.StartsWith("set_val:"))
         {
             var parts = data.Split(':');
+            if (parts.Length < 3)
+            {
+                await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+                return;
+            }
             string category = parts[1];
             string value = parts[2];
 
