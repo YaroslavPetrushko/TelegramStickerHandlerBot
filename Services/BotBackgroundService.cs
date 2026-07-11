@@ -26,6 +26,8 @@ public class BotBackgroundService : BackgroundService
     {
         try
         {
+            CleanupTempFolder();
+
             var me = await _bot.GetMe(stoppingToken);
             _logger.LogInformation("Telegram Bot started successfully. Username: @{Username}, ID: {Id}", me.Username, me.Id);
 
@@ -66,6 +68,39 @@ public class BotBackgroundService : BackgroundService
         catch (Exception ex)
         {
             _logger.LogCritical(ex, "Failed to start Telegram Bot background service.");
+        }
+    }
+
+    private void CleanupTempFolder()
+    {
+        try
+        {
+            var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
+            if (Directory.Exists(tempDir))
+            {
+                var files = Directory.GetFiles(tempDir);
+                int deletedCount = 0;
+                foreach (var file in files)
+                {
+                    try
+                    {
+                        File.Delete(file);
+                        deletedCount++;
+                    }
+                    catch (Exception fileEx)
+                    {
+                        _logger.LogWarning(fileEx, "Failed to delete old temp file: {Path}", file);
+                    }
+                }
+                if (deletedCount > 0)
+                {
+                    _logger.LogInformation("Cleaned up {Count} legacy files from temp folder: {Path}", deletedCount, tempDir);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to clean up temp folder on startup.");
         }
     }
 }
