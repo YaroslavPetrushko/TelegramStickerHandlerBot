@@ -18,6 +18,9 @@ public class UpdateHandler
     // Limit concurrent FFmpeg processes to protect CPU from overload
     private readonly SemaphoreSlim _ffmpegSemaphore = new(2, 2);
 
+    // Per-user sequential media processing queues (rate limiting)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, UserMediaQueue> _userQueues = new();
+
     public UpdateHandler(
         ITelegramBotClient bot, 
         FFmpegService ffmpegService, 
@@ -179,8 +182,39 @@ public class UpdateHandler
             return;
         }
 
-        // Process the media file with user settings and concurrency throttling
-        await ProcessMediaToStickerAsync(chatId, userId, message.Id, fileId, isPhoto, extension, settings, cancellationToken);
+        // Enqueue the media file for user-specific sequential processing
+        var queue = _userQueues.GetOrAdd(userId, uid => new UserMediaQueue(async item =>
+        {
+            try
+            {
+                await ProcessMediaToStickerAsync(item.ChatId, item.UserId, item.MessageId, item.FileId, item.IsPhoto, item.Extension, item.Settings, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error processing queued media for user {UserId}", item.UserId);
+            }
+        }));
+
+        var queueItem = new QueueItem
+        {
+            ChatId = chatId,
+            UserId = userId,
+            MessageId = message.Id,
+            FileId = fileId,
+            IsPhoto = isPhoto,
+            Extension = extension,
+            Settings = settings
+        };
+
+        if (!queue.Enqueue(queueItem))
+        {
+            await _bot.SendMessage(
+                chatId: chatId,
+                text: Localization.Get("QueueFull", settings.Language),
+                replyParameters: new ReplyParameters { MessageId = message.Id },
+                cancellationToken: cancellationToken
+            );
+        }
     }
 
     private async Task ProcessMediaToStickerAsync(

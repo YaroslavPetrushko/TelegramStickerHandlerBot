@@ -24,6 +24,10 @@ public static class Localization
             { BotLanguage.UA, "⏳ Завантаження та обробка медіа... Зачекайте хвилинку." },
             { BotLanguage.ENG, "⏳ Downloading and processing media... Please wait a moment." }
         }},
+        { "QueueFull", new() {
+            { BotLanguage.UA, "⚠️ Ви вже надіслали медіа на обробку. Будь ласка, зачекайте завершення поточної черги." },
+            { BotLanguage.ENG, "⚠️ You already have media processing. Please wait for the current queue to finish." }
+        }},
         { "ErrorDownloadPath", new() {
             { BotLanguage.UA, "Не вдалося отримати шлях до файлу від Telegram." },
             { BotLanguage.ENG, "Failed to get file path from Telegram." }
@@ -87,14 +91,6 @@ public static class Localization
         { "SubLangTitle", new() {
             { BotLanguage.UA, "🌐 *Вибір мови бота / Language selection*\n\nВиберіть мову спілкування з ботом:" },
             { BotLanguage.ENG, "🌐 *Choose Bot Language / Вибір мови*\n\nSelect the communication language for the bot:" }
-        }},
-        // Spoofing settings
-        { "SpoofEnabled", new() { { BotLanguage.UA, "Увімкнено (Обхід)" }, { BotLanguage.ENG, "Enabled (Bypass)" } }},
-        { "SpoofDisabled", new() { { BotLanguage.UA, "Вимкнено" }, { BotLanguage.ENG, "Disabled" } }},
-        { "BtnSpoof", new() { { BotLanguage.UA, "⏳ Спуфінг 3с" }, { BotLanguage.ENG, "⏳ 3s Spoofing" } }},
-        { "SubSpoofTitle", new() {
-            { BotLanguage.UA, "⏳ *Обхід ліміту 3с (Спуфінг тривалості в WebM)*\n\nЯкщо увімкнено, бот перезапише метадані тривалості у файлі WebM на 2.99с, при цьому збережеться оригінальне відео (до 10с чи 30с відповідно до ваших налаштувань).\nЦе дозволяє офіційному боту @Stickers прийняти стікер.\n\n⚠️ *Увага:* Спуфлені стікери можуть програватися некоректно на деяких пристроях/клієнтах Telegram або згодом видалятися сервером." },
-            { BotLanguage.ENG, "⏳ *Bypass 3s limit (WebM duration spoofing)*\n\nIf enabled, the bot will overwrite the duration metadata in the WebM file to 2.99s, while keeping the actual video data untouched (up to 10s or 30s as configured).\nThis allows the official @Stickers bot to accept the sticker.\n\n⚠️ *Warning:* Spoofed stickers might loop incorrectly on some Telegram clients/devices or get removed by the server in the future." }
         }},
         // Background removal
         { "BtnRemoveBg", new() { { BotLanguage.UA, "🧼 Видалення фону" }, { BotLanguage.ENG, "🧼 Remove Background" } }},
