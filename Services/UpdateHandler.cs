@@ -88,6 +88,7 @@ public class UpdateHandler
 
         // Try to identify media in the message
         string? fileId = null;
+        long? fileSize = null;
         bool isPhoto = false;
         string extension = ".bin";
 
@@ -95,18 +96,21 @@ public class UpdateHandler
         {
             var largestPhoto = photoSizes[^1];
             fileId = largestPhoto.FileId;
+            fileSize = largestPhoto.FileSize;
             isPhoto = true;
             extension = ".jpg";
         }
         else if (message.Video is { } video)
         {
             fileId = video.FileId;
+            fileSize = video.FileSize;
             isPhoto = false;
             extension = ".mp4";
         }
         else if (message.Animation is { } animation)
         {
             fileId = animation.FileId;
+            fileSize = animation.FileSize;
             isPhoto = false;
             extension = (animation.MimeType ?? "").Contains("gif") ? ".gif" : ".mp4";
         }
@@ -117,18 +121,21 @@ public class UpdateHandler
             if (mime.Contains("gif") || fileName.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
             {
                 fileId = document.FileId;
+                fileSize = document.FileSize;
                 isPhoto = false;
                 extension = ".gif";
             }
             else if (mime.StartsWith("image/"))
             {
                 fileId = document.FileId;
+                fileSize = document.FileSize;
                 isPhoto = true;
                 extension = mime.Contains("png") ? ".png" : ".jpg";
             }
             else if (mime.StartsWith("video/"))
             {
                 fileId = document.FileId;
+                fileSize = document.FileSize;
                 isPhoto = false;
                 extension = ".mp4";
             }
@@ -146,6 +153,7 @@ public class UpdateHandler
             }
 
             fileId = sticker.FileId;
+            fileSize = sticker.FileSize;
             if (sticker.IsVideo)
             {
                 isPhoto = false;
@@ -179,6 +187,18 @@ public class UpdateHandler
                     cancellationToken: cancellationToken
                 );
             }
+            return;
+        }
+
+        // Check file size limit (25 MB)
+        if (fileSize.HasValue && fileSize.Value > 25 * 1024 * 1024)
+        {
+            await _bot.SendMessage(
+                chatId: chatId,
+                text: Localization.Get("ErrorFileTooLarge", settings.Language),
+                replyParameters: new ReplyParameters { MessageId = message.Id },
+                cancellationToken: cancellationToken
+            );
             return;
         }
 
