@@ -68,6 +68,26 @@ public class UpdateHandler
         // Retrieve user settings
         var settings = _userSettingsService.GetSettings(userId);
 
+        // Save username map
+        if (message.From is { } from && !string.IsNullOrEmpty(from.Username))
+        {
+            _userSettingsService.SaveUsernameMap(from.Username, from.Id);
+        }
+
+        // Determine if user is admin
+        bool isAdmin = false;
+        if (userId > 0 && !string.IsNullOrEmpty(_botSettings.AdminId))
+        {
+            if (long.TryParse(_botSettings.AdminId, out long adminIdVal))
+            {
+                isAdmin = userId == adminIdVal;
+            }
+            else
+            {
+                isAdmin = _botSettings.AdminId.Equals(userId.ToString(), StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
         // Handle text commands
         if (message.Text is { } text)
         {
@@ -81,6 +101,182 @@ public class UpdateHandler
                 if (userId > 0)
                 {
                     await SendSettingsMenuAsync(chatId, userId, null, cancellationToken);
+                }
+                return;
+            }
+            if (text.StartsWith("/cancel"))
+            {
+                var userQueue = _userQueues.TryGetValue(userId, out var q) ? q : null;
+                bool cancelled = userQueue != null && userQueue.CancelActiveAndPending();
+
+                string responseText = cancelled
+                    ? (settings.Language == BotLanguage.UA ? "✅ Поточну чергу скасовано." : "✅ Current queue has been cancelled.")
+                    : (settings.Language == BotLanguage.UA ? "ℹ️ У вас немає активних завдань для скасування." : "ℹ️ You have no active tasks to cancel.");
+
+                await _bot.SendMessage(
+                    chatId: chatId,
+                    text: responseText,
+                    replyParameters: new ReplyParameters { MessageId = message.Id },
+                    cancellationToken: cancellationToken
+                );
+                return;
+            }
+            if (text.StartsWith("/stats"))
+            {
+                var stats = _userSettingsService.GetGlobalStats();
+                long mediaReceived = stats["MediaReceived"];
+                long stickersCreated = stats["StickersCreated"];
+                long stickersReformatted = stats["StickersReformatted"];
+                long bytes = stats["ProcessedBytes"];
+
+                string volumeText;
+                double mb = bytes / (1024.0 * 1024.0);
+                if (mb >= 1024.0 * 1024.0)
+                {
+                    volumeText = $"{mb / (1024.0 * 1024.0):F2} TB";
+                }
+                else if (mb >= 1024.0)
+                {
+                    volumeText = $"{mb / 1024.0:F2} GB";
+                }
+                else
+                {
+                    volumeText = $"{mb:F2} MB";
+                }
+
+                string statsText = settings.Language == BotLanguage.UA
+                    ? $"📊 *Загальна статистика бота:*\n\n" +
+                      $"• Отримано медіа: {mediaReceived}\n" +
+                      $"• Створено стікерів (з медіа): {stickersCreated}\n" +
+                      $"• Реформатовано стікерів: {stickersReformatted}\n" +
+                      $"• Обсяг оброблених файлів: {volumeText}"
+                    : $"📊 *Global Bot Statistics:*\n\n" +
+                      $"• Media received: {mediaReceived}\n" +
+                      $"• Stickers created (from media): {stickersCreated}\n" +
+                      $"• Stickers reformatted: {stickersReformatted}\n" +
+                      $"• Processed files volume: {volumeText}";
+
+                await _bot.SendMessage(
+                    chatId: chatId,
+                    text: statsText,
+                    parseMode: ParseMode.Markdown,
+                    replyParameters: new ReplyParameters { MessageId = message.Id },
+                    cancellationToken: cancellationToken
+                );
+                return;
+            }
+            if (text.StartsWith("/status"))
+            {
+                if (!isAdmin) return;
+
+                int activeUsers = 0;
+                foreach (var q in _userQueues.Values)
+                {
+                    if (q.IsActive) activeUsers++;
+                }
+
+                var statusText = $"🏥 *Bot Status (Health Check)*\n\n" +
+                                 $"• *Status:* Healthy\n" +
+                                 $"• *Active Users in Queue:* {activeUsers}\n" +
+                                 $"• *FFmpeg Semaphore Slots:* {_ffmpegSemaphore.CurrentCount} / 2 available\n" +
+                                 $"• *Memory Usage:* {GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB";
+
+                await _bot.SendMessage(
+                    chatId: chatId,
+                    text: statusText,
+                    parseMode: ParseMode.Markdown,
+                    replyParameters: new ReplyParameters { MessageId = message.Id },
+                    cancellationToken: cancellationToken
+                );
+                return;
+            }
+            if (text.StartsWith("/white_list"))
+            {
+                if (!isAdmin) return;
+
+                var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 1)
+                {
+                    var whitelisted = _userSettingsService.GetWhitelistedUsers();
+                    if (whitelisted.Count == 0)
+                    {
+                        await _bot.SendMessage(
+                            chatId: chatId,
+                            text: "⚪ Whitelist is currently empty.",
+                            replyParameters: new ReplyParameters { MessageId = message.Id },
+                            cancellationToken: cancellationToken
+                        );
+                    }
+                    else
+                    {
+                        var listText = "📝 *Whitelisted Users:*\n\n" + string.Join("\n", whitelisted.Select(u => 
+                            $"- `{u.UserId}`" + (string.IsNullOrEmpty(u.Username) ? "" : $" (@{u.Username})")));
+
+                        await _bot.SendMessage(
+                            chatId: chatId,
+                            text: listText,
+                            parseMode: ParseMode.Markdown,
+                            replyParameters: new ReplyParameters { MessageId = message.Id },
+                            cancellationToken: cancellationToken
+                        );
+                    }
+                    return;
+                }
+
+                string targetArg = parts[1];
+                long? targetUserId = null;
+
+                if (long.TryParse(targetArg, out long idVal))
+                {
+                    targetUserId = idVal;
+                }
+                else if (targetArg.StartsWith("@"))
+                {
+                    targetUserId = _userSettingsService.GetUserIdByUsername(targetArg);
+                }
+
+                if (!targetUserId.HasValue)
+                {
+                    await _bot.SendMessage(
+                        chatId: chatId,
+                        text: $"❌ Could not resolve target user `{targetArg}`. The user must have messaged the bot first.",
+                        parseMode: ParseMode.Markdown,
+                        replyParameters: new ReplyParameters { MessageId = message.Id },
+                        cancellationToken: cancellationToken
+                    );
+                    return;
+                }
+
+                var targetSettings = _userSettingsService.GetSettings(targetUserId.Value);
+                if (targetSettings.IsWhitelisted)
+                {
+                    var inlineKeyboard = new InlineKeyboardMarkup(new[]
+                    {
+                        new[]
+                        {
+                            InlineKeyboardButton.WithCallbackData("Delete from Whitelist", $"delete_whitelist:{targetUserId.Value}")
+                        }
+                    });
+
+                    await _bot.SendMessage(
+                        chatId: chatId,
+                        text: $"ℹ️ User `{targetUserId.Value}` is already in the whitelist.",
+                        parseMode: ParseMode.Markdown,
+                        replyMarkup: inlineKeyboard,
+                        replyParameters: new ReplyParameters { MessageId = message.Id },
+                        cancellationToken: cancellationToken
+                    );
+                }
+                else
+                {
+                    _userSettingsService.UpdateSettings(targetUserId.Value, s => s.IsWhitelisted = true);
+                    await _bot.SendMessage(
+                        chatId: chatId,
+                        text: $"✅ Added user `{targetUserId.Value}` to whitelist.",
+                        parseMode: ParseMode.Markdown,
+                        replyParameters: new ReplyParameters { MessageId = message.Id },
+                        cancellationToken: cancellationToken
+                    );
                 }
                 return;
             }
@@ -203,11 +399,11 @@ public class UpdateHandler
         }
 
         // Enqueue the media file for user-specific sequential processing
-        var queue = _userQueues.GetOrAdd(userId, uid => new UserMediaQueue(async item =>
+        var queue = _userQueues.GetOrAdd(userId, uid => new UserMediaQueue(async (item, token) =>
         {
             try
             {
-                await ProcessMediaToStickerAsync(item.ChatId, item.UserId, item.MessageId, item.FileId, item.IsPhoto, item.Extension, item.Settings, cancellationToken);
+                await ProcessMediaToStickerAsync(item.ChatId, item.UserId, item.MessageId, item.FileId, item.IsPhoto, item.Extension, item.Settings, token);
             }
             catch (Exception ex)
             {
@@ -226,7 +422,7 @@ public class UpdateHandler
             Settings = settings
         };
 
-        if (!queue.Enqueue(queueItem))
+        if (!queue.Enqueue(queueItem, settings.IsWhitelisted, cancellationToken))
         {
             await _bot.SendMessage(
                 chatId: chatId,
@@ -253,6 +449,8 @@ public class UpdateHandler
 
         try
         {
+            _userSettingsService.IncrementStat("MediaReceived");
+
             progressMessage = await _bot.SendMessage(
                 chatId: chatId,
                 text: Localization.Get("Processing", settings.Language),
@@ -264,6 +462,11 @@ public class UpdateHandler
             if (string.IsNullOrEmpty(file.FilePath))
             {
                 throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
+            }
+
+            if (file.FileSize.HasValue)
+            {
+                _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
             }
 
             var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
@@ -310,6 +513,15 @@ public class UpdateHandler
                     replyParameters: new ReplyParameters { MessageId = messageId },
                     cancellationToken: cancellationToken
                 );
+            }
+
+            if (extension == ".webm" || extension == ".webp" || extension == ".tgs")
+            {
+                _userSettingsService.IncrementStat("StickersReformatted");
+            }
+            else
+            {
+                _userSettingsService.IncrementStat("StickersCreated");
             }
 
             await _bot.DeleteMessage(chatId, progressMessage.Id, cancellationToken);
@@ -466,6 +678,47 @@ public class UpdateHandler
 
         _logger.LogInformation("Callback query '{Data}' received from user {UserId}", data, userId);
         var settings = _userSettingsService.GetSettings(userId);
+
+        if (data.StartsWith("delete_whitelist:"))
+        {
+            bool userIsAdmin = false;
+            if (userId > 0 && !string.IsNullOrEmpty(_botSettings.AdminId))
+            {
+                if (long.TryParse(_botSettings.AdminId, out long adminIdVal))
+                {
+                    userIsAdmin = userId == adminIdVal;
+                }
+                else
+                {
+                    userIsAdmin = _botSettings.AdminId.Equals(userId.ToString(), StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            if (!userIsAdmin)
+            {
+                await _bot.AnswerCallbackQuery(
+                    query.Id, 
+                    text: "❌ Only the bot admin can delete users from whitelist.", 
+                    showAlert: true,
+                    cancellationToken: cancellationToken
+                );
+                return;
+            }
+
+            var parts = data.Split(':');
+            if (parts.Length >= 2 && long.TryParse(parts[1], out long targetUid))
+            {
+                _userSettingsService.UpdateSettings(targetUid, s => s.IsWhitelisted = false);
+                await _bot.EditMessageText(
+                    chatId: chatId,
+                    messageId: messageId,
+                    text: $"✅ Removed user `{targetUid}` from whitelist.",
+                    cancellationToken: cancellationToken
+                );
+            }
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
 
         if (data == "set_close")
         {
@@ -779,6 +1032,8 @@ public class UpdateHandler
 
         try
         {
+            _userSettingsService.IncrementStat("MediaReceived");
+
             progressMessage = await _bot.SendMessage(
                 chatId: chatId,
                 text: Localization.Get("Processing", settings.Language),
@@ -790,6 +1045,11 @@ public class UpdateHandler
             if (string.IsNullOrEmpty(file.FilePath))
             {
                 throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
+            }
+
+            if (file.FileSize.HasValue)
+            {
+                _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
             }
 
             var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
@@ -851,6 +1111,7 @@ public class UpdateHandler
                 }
             }
 
+            _userSettingsService.IncrementStat("StickersReformatted");
             await _bot.DeleteMessage(chatId, progressMessage.Id, cancellationToken);
         }
         catch (Exception ex)
