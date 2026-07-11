@@ -1,11 +1,13 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
 namespace TelegramHandlerBot.Services;
 
 public class UserSettingsService
 {
-    private readonly string _filePath;
+    private readonly string _dbPath;
+    private readonly string _connectionString;
     private readonly ILogger<UserSettingsService> _logger;
     private readonly Dictionary<long, UserSettings> _settings = new();
     private readonly object _lock = new();
@@ -13,23 +15,139 @@ public class UserSettingsService
     public UserSettingsService(ILogger<UserSettingsService> logger)
     {
         _logger = logger;
-        _filePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usersettings.json");
-        LoadSettings();
+        _dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usersettings.db");
+        _connectionString = $"Data Source={_dbPath}";
+        
+        InitializeDatabase();
+        MigrateJsonSettingsIfNeeded();
+    }
+
+    private void InitializeDatabase()
+    {
+        try
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            var createTableSql = @"
+                CREATE TABLE IF NOT EXISTS UserSettings (
+                    UserId INTEGER PRIMARY KEY,
+                    LongVideo INTEGER NOT NULL,
+                    Corners INTEGER NOT NULL,
+                    Language INTEGER NOT NULL,
+                    ReformatStickers INTEGER NOT NULL,
+                    RemoveGifBackground INTEGER NOT NULL
+                );";
+
+            using var command = new SqliteCommand(createTableSql, connection);
+            command.ExecuteNonQuery();
+            _logger.LogInformation("SQLite database initialized successfully at {DbPath}.", _dbPath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "Failed to initialize SQLite database at {DbPath}.", _dbPath);
+            throw;
+        }
+    }
+
+    private void MigrateJsonSettingsIfNeeded()
+    {
+        var jsonFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usersettings.json");
+        if (!File.Exists(jsonFilePath))
+        {
+            return;
+        }
+
+        _logger.LogInformation("Found legacy usersettings.json. Starting migration to SQLite...");
+
+        try
+        {
+            var json = File.ReadAllText(jsonFilePath);
+            var loaded = JsonSerializer.Deserialize<Dictionary<string, UserSettings>>(json);
+            if (loaded != null && loaded.Count > 0)
+            {
+                lock (_lock)
+                {
+                    using var connection = new SqliteConnection(_connectionString);
+                    connection.Open();
+
+                    using var transaction = connection.BeginTransaction();
+
+                    var insertSql = @"
+                        INSERT OR REPLACE INTO UserSettings (UserId, LongVideo, Corners, Language, ReformatStickers, RemoveGifBackground)
+                        VALUES ($userId, $longVideo, $corners, $language, $reformatStickers, $removeGifBackground);";
+
+                    using var command = new SqliteCommand(insertSql, connection, transaction);
+                    
+                    var userIdParam = command.Parameters.Add("$userId", SqliteType.Integer);
+                    var longVideoParam = command.Parameters.Add("$longVideo", SqliteType.Integer);
+                    var cornersParam = command.Parameters.Add("$corners", SqliteType.Integer);
+                    var languageParam = command.Parameters.Add("$language", SqliteType.Integer);
+                    var reformatParam = command.Parameters.Add("$reformatStickers", SqliteType.Integer);
+                    var removeBgParam = command.Parameters.Add("$removeGifBackground", SqliteType.Integer);
+
+                    int migratedCount = 0;
+                    foreach (var kvp in loaded)
+                    {
+                        if (long.TryParse(kvp.Key, out long userId))
+                        {
+                            var settings = kvp.Value;
+                            userIdParam.Value = userId;
+                            longVideoParam.Value = (int)settings.LongVideo;
+                            cornersParam.Value = (int)settings.Corners;
+                            languageParam.Value = (int)settings.Language;
+                            reformatParam.Value = settings.ReformatStickers ? 1 : 0;
+                            removeBgParam.Value = (int)settings.RemoveGifBackground;
+
+                            command.ExecuteNonQuery();
+                            migratedCount++;
+
+                            // Cache the settings as well
+                            settings.UserId = userId;
+                            _settings[userId] = settings;
+                        }
+                    }
+
+                    transaction.Commit();
+                    _logger.LogInformation("Successfully migrated {Count} user settings from JSON to SQLite.", migratedCount);
+                }
+            }
+
+            // Rename the legacy JSON file so we don't attempt migration again
+            var backupPath = jsonFilePath + ".bak";
+            if (File.Exists(backupPath))
+            {
+                File.Delete(backupPath);
+            }
+            File.Move(jsonFilePath, backupPath);
+            _logger.LogInformation("Legacy usersettings.json renamed to usersettings.json.bak.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to migrate legacy settings from {JsonPath} to SQLite.", jsonFilePath);
+        }
     }
 
     public UserSettings GetSettings(long userId)
     {
         lock (_lock)
         {
-            if (_settings.TryGetValue(userId, out var userSettings))
+            if (_settings.TryGetValue(userId, out var cachedSettings))
             {
-                // Return a copy or direct reference. Since it's a simple class, reference is fine,
-                // but returning a new object or copy ensures isolation. For our simple bot, reference is okay.
-                return userSettings;
+                return cachedSettings;
             }
-            
-            // Create default settings if not exists
+
+            // Load from Database
+            var dbSettings = LoadSettingsFromDb(userId);
+            if (dbSettings != null)
+            {
+                _settings[userId] = dbSettings;
+                return dbSettings;
+            }
+
+            // Fallback: Create and save defaults
             var defaults = new UserSettings { UserId = userId };
+            SaveSettingsToDb(defaults);
             _settings[userId] = defaults;
             return defaults;
         }
@@ -41,58 +159,72 @@ public class UserSettingsService
         {
             var userSettings = GetSettings(userId);
             updateAction(userSettings);
-            SaveSettings();
+            SaveSettingsToDb(userSettings);
         }
     }
 
-    private void LoadSettings()
+    private UserSettings? LoadSettingsFromDb(long userId)
     {
         try
         {
-            if (File.Exists(_filePath))
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            var querySql = @"
+                SELECT LongVideo, Corners, Language, ReformatStickers, RemoveGifBackground
+                FROM UserSettings
+                WHERE UserId = $userId;";
+
+            using var command = new SqliteCommand(querySql, connection);
+            command.Parameters.AddWithValue("$userId", userId);
+
+            using var reader = command.ExecuteReader();
+            if (reader.Read())
             {
-                var json = File.ReadAllText(_filePath);
-                var loaded = JsonSerializer.Deserialize<Dictionary<string, UserSettings>>(json);
-                if (loaded != null)
+                return new UserSettings
                 {
-                    lock (_lock)
-                    {
-                        _settings.Clear();
-                        foreach (var kvp in loaded)
-                        {
-                            if (long.TryParse(kvp.Key, out long userId))
-                            {
-                                _settings[userId] = kvp.Value;
-                            }
-                        }
-                    }
-                    _logger.LogInformation("Loaded user settings for {Count} users from {Path}.", _settings.Count, _filePath);
-                }
+                    UserId = userId,
+                    LongVideo = (LongVideoAction)reader.GetInt32(0),
+                    Corners = (CornerRadius)reader.GetInt32(1),
+                    Language = (BotLanguage)reader.GetInt32(2),
+                    ReformatStickers = reader.GetInt32(3) != 0,
+                    RemoveGifBackground = (GifBackground)reader.GetInt32(4)
+                };
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to load user settings from {Path}.", _filePath);
+            _logger.LogError(ex, "Failed to load user settings for UserId {UserId} from SQLite.", userId);
         }
+
+        return null;
     }
 
-    private void SaveSettings()
+    private void SaveSettingsToDb(UserSettings settings)
     {
         try
         {
-            string json;
-            lock (_lock)
-            {
-                // JsonSerializer dictionary keys must be string to serialize correctly in all target frameworks
-                var serializableDict = _settings.ToDictionary(k => k.Key.ToString(), v => v.Value);
-                json = JsonSerializer.Serialize(serializableDict, new JsonSerializerOptions { WriteIndented = true });
-            }
-            File.WriteAllText(_filePath, json);
-            _logger.LogDebug("Saved user settings to {Path}.", _filePath);
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            var insertSql = @"
+                INSERT OR REPLACE INTO UserSettings (UserId, LongVideo, Corners, Language, ReformatStickers, RemoveGifBackground)
+                VALUES ($userId, $longVideo, $corners, $language, $reformatStickers, $removeGifBackground);";
+
+            using var command = new SqliteCommand(insertSql, connection);
+            command.Parameters.AddWithValue("$userId", settings.UserId);
+            command.Parameters.AddWithValue("$longVideo", (int)settings.LongVideo);
+            command.Parameters.AddWithValue("$corners", (int)settings.Corners);
+            command.Parameters.AddWithValue("$language", (int)settings.Language);
+            command.Parameters.AddWithValue("$reformatStickers", settings.ReformatStickers ? 1 : 0);
+            command.Parameters.AddWithValue("$removeGifBackground", (int)settings.RemoveGifBackground);
+
+            command.ExecuteNonQuery();
+            _logger.LogDebug("Saved user settings for UserId {UserId} to SQLite.", settings.UserId);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to save user settings to {Path}.", _filePath);
+            _logger.LogError(ex, "Failed to save user settings for UserId {UserId} to SQLite.", settings.UserId);
         }
     }
 }
