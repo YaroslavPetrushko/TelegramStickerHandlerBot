@@ -13,25 +13,47 @@ public class QueueItem
 
 public class UserMediaQueue
 {
-    private readonly Func<QueueItem, Task> _processor;
+    private readonly Func<QueueItem, CancellationToken, Task> _processor;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
     private readonly object _lock = new();
+    private readonly Queue<QueueItem> _whitelistQueue = new();
     private QueueItem? _pendingItem;
+    private CancellationTokenSource? _activeCts;
 
-    public UserMediaQueue(Func<QueueItem, Task> processor)
+    public UserMediaQueue(Func<QueueItem, CancellationToken, Task> processor)
     {
         _processor = processor;
     }
 
-    public bool Enqueue(QueueItem item)
+    public bool IsActive
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _activeCts != null || _pendingItem != null || _whitelistQueue.Count > 0;
+            }
+        }
+    }
+
+    public bool Enqueue(QueueItem item, bool isWhitelisted, CancellationToken globalToken)
     {
         lock (_lock)
         {
-            // If the processing loop is not running (semaphore is available and no pending item)
-            if (_semaphore.CurrentCount > 0 && _pendingItem == null)
+            if (isWhitelisted)
             {
-                // Start processing immediately in the background
-                _ = StartProcessingAsync(item);
+                _whitelistQueue.Enqueue(item);
+                if (_semaphore.CurrentCount > 0 && _activeCts == null)
+                {
+                    _ = StartProcessingAsync(globalToken);
+                }
+                return true;
+            }
+
+            // Regular user: check if we can start immediately
+            if (_semaphore.CurrentCount > 0 && _pendingItem == null && _whitelistQueue.Count == 0 && _activeCts == null)
+            {
+                _ = StartProcessingAsync(globalToken);
                 return true;
             }
 
@@ -47,16 +69,75 @@ public class UserMediaQueue
         }
     }
 
-    private async Task StartProcessingAsync(QueueItem firstItem)
+    public bool CancelActiveAndPending()
     {
-        QueueItem? itemToProcess = firstItem;
-
-        while (itemToProcess != null)
+        bool cancelledAny = false;
+        lock (_lock)
         {
+            if (_pendingItem != null)
+            {
+                _pendingItem = null;
+                cancelledAny = true;
+            }
+
+            if (_whitelistQueue.Count > 0)
+            {
+                _whitelistQueue.Clear();
+                cancelledAny = true;
+            }
+
+            if (_activeCts != null)
+            {
+                try
+                {
+                    _activeCts.Cancel();
+                    cancelledAny = true;
+                }
+                catch
+                {
+                    // Ignore
+                }
+            }
+        }
+        return cancelledAny;
+    }
+
+    private async Task StartProcessingAsync(CancellationToken globalToken)
+    {
+        while (true)
+        {
+            QueueItem? itemToProcess = null;
+            CancellationTokenSource localCts;
+
+            lock (_lock)
+            {
+                if (_whitelistQueue.Count > 0)
+                {
+                    itemToProcess = _whitelistQueue.Dequeue();
+                }
+                else if (_pendingItem != null)
+                {
+                    itemToProcess = _pendingItem;
+                    _pendingItem = null;
+                }
+
+                if (itemToProcess == null)
+                {
+                    break; // No more items to process
+                }
+
+                _activeCts = CancellationTokenSource.CreateLinkedTokenSource(globalToken);
+                localCts = _activeCts;
+            }
+
             await _semaphore.WaitAsync();
             try
             {
-                await _processor(itemToProcess);
+                await _processor(itemToProcess, localCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Handled cancellation
             }
             catch
             {
@@ -66,13 +147,14 @@ public class UserMediaQueue
             finally
             {
                 _semaphore.Release();
-            }
-
-            // Pick up the next item if it exists
-            lock (_lock)
-            {
-                itemToProcess = _pendingItem;
-                _pendingItem = null; // Clear the input slot
+                lock (_lock)
+                {
+                    localCts.Dispose();
+                    if (_activeCts == localCts)
+                    {
+                        _activeCts = null;
+                    }
+                }
             }
         }
     }
