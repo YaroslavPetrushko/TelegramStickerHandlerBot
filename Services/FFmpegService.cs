@@ -220,12 +220,7 @@ public class FFmpegService
                                 break;
 
                             case LongVideoAction.CompressAdaptive:
-                                double targetD = probedDuration;
-                                while (1800.0 / targetD < 150.0 && targetD > 3.0)
-                                {
-                                    targetD -= 1.0;
-                                }
-                                if (targetD < 3.0) targetD = 3.0;
+                                double targetD = Math.Min(probedDuration, 12.0);
                                 duration = targetD;
                                 bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
                                 _logger.LogInformation("CompressAdaptive: long video ({ProbedDuration}s) -> target duration {Duration}s, bitrate {BitrateKbps} Kbps.", 
