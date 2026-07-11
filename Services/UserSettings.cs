@@ -38,4 +38,5 @@ public class UserSettings
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
+    public bool IsWhitelisted { get; set; } = false;
 }
