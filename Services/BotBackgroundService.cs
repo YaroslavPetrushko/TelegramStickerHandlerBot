@@ -58,8 +58,12 @@ public class BotBackgroundService : BackgroundService
                 cancellationToken: stoppingToken
             );
 
-            // Wait until cancelled
-            await Task.Delay(Timeout.Infinite, stoppingToken);
+            // Periodic background maintenance loop
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
+                CleanupTempFolder(onlyOlderThan: TimeSpan.FromHours(1));
+            }
         }
         catch (OperationCanceledException)
         {
@@ -71,36 +75,54 @@ public class BotBackgroundService : BackgroundService
         }
     }
 
-    private void CleanupTempFolder()
+    private void CleanupTempFolder(TimeSpan? onlyOlderThan = null)
     {
         try
         {
             var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
-            if (Directory.Exists(tempDir))
+            if (!Directory.Exists(tempDir))
             {
-                var files = Directory.GetFiles(tempDir);
-                int deletedCount = 0;
-                foreach (var file in files)
+                return;
+            }
+
+            var files = Directory.GetFiles(tempDir);
+            int deletedCount = 0;
+            var now = DateTime.UtcNow;
+
+            foreach (var file in files)
+            {
+                try
                 {
-                    try
+                    if (onlyOlderThan.HasValue)
                     {
-                        File.Delete(file);
-                        deletedCount++;
+                        var creationTime = File.GetCreationTimeUtc(file);
+                        var lastWriteTime = File.GetLastWriteTimeUtc(file);
+                        var mostRecent = creationTime > lastWriteTime ? creationTime : lastWriteTime;
+
+                        if (now - mostRecent < onlyOlderThan.Value)
+                        {
+                            continue;
+                        }
                     }
-                    catch (Exception fileEx)
-                    {
-                        _logger.LogWarning(fileEx, "Failed to delete old temp file: {Path}", file);
-                    }
+
+                    File.Delete(file);
+                    deletedCount++;
                 }
-                if (deletedCount > 0)
+                catch (Exception fileEx)
                 {
-                    _logger.LogInformation("Cleaned up {Count} legacy files from temp folder: {Path}", deletedCount, tempDir);
+                    _logger.LogWarning(fileEx, "Failed to delete temp file: {Path}", file);
                 }
+            }
+
+            if (deletedCount > 0)
+            {
+                string mode = onlyOlderThan.HasValue ? $"older than {onlyOlderThan.Value.TotalMinutes:0}m" : "all legacy";
+                _logger.LogInformation("Cleaned up {Count} files ({Mode}) from temp folder: {Path}", deletedCount, mode, tempDir);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to clean up temp folder on startup.");
+            _logger.LogError(ex, "Failed to clean up temp folder.");
         }
     }
 }
