@@ -50,17 +50,14 @@ public class UserMediaQueue
                 return true;
             }
 
-            // Regular user: check if we can start immediately
-            if (_semaphore.CurrentCount > 0 && _pendingItem == null && _whitelistQueue.Count == 0 && _activeCts == null)
-            {
-                _ = StartProcessingAsync(globalToken);
-                return true;
-            }
-
-            // If we are already processing but the waiting slot is empty
+            // Regular user: can have at most 1 item currently processing and 1 pending item waiting.
             if (_pendingItem == null)
             {
                 _pendingItem = item;
+                if (_semaphore.CurrentCount > 0 && _activeCts == null)
+                {
+                    _ = StartProcessingAsync(globalToken);
+                }
                 return true;
             }
 

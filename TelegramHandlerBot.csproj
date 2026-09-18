@@ -8,7 +8,6 @@
     </PropertyGroup>
 
     <ItemGroup>
-      <PackageReference Include="FFMpegInstaller.Windows.x64" Version="0.1.10" />
       <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
       <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.12" />
       <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
@@ -19,6 +18,14 @@
       <None Update="appsettings.json">
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       </None>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+      <Content Include="tools\ffmpeg\win-x64\**\*.*">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Link>ffmpeg\bin\%(Filename)%(Extension)</Link>
+        <Visible>false</Visible>
+      </Content>
     </ItemGroup>
 
 </Project>

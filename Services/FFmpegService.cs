@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace TelegramHandlerBot.Services;
 
@@ -7,52 +8,77 @@ public class FFmpegService
 {
     private readonly ILogger<FFmpegService> _logger;
     private readonly string _ffmpegPath;
+    private readonly string _ffprobePath;
 
-    public FFmpegService(ILogger<FFmpegService> logger)
+    public FFmpegService(ILogger<FFmpegService> logger, IOptions<BotSettings> botSettings)
     {
         _logger = logger;
-        
-        // Find ffmpeg.exe copied by FFMpegInstaller.Windows.x64 NuGet package
-        var ffmpegExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "bin", "ffmpeg.exe");
+        var settings = botSettings?.Value;
 
-        if (!File.Exists(ffmpegExe))
+        // 1. Resolve ffmpeg.exe
+        string? ffmpegExe = null;
+        if (!string.IsNullOrWhiteSpace(settings?.FFmpegPath) && File.Exists(settings.FFmpegPath))
         {
-            // Fallback: check directly in base directory
-            ffmpegExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg.exe");
+            ffmpegExe = settings.FFmpegPath;
+        }
+        else
+        {
+            var candidatePaths = new[]
+            {
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "bin", "ffmpeg.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "ffmpeg.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools", "ffmpeg", "win-x64", "ffmpeg.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg.exe")
+            };
+            ffmpegExe = candidatePaths.FirstOrDefault(File.Exists);
         }
 
-        if (!File.Exists(ffmpegExe))
+        if (string.IsNullOrEmpty(ffmpegExe))
         {
-            // Fallback: check if it's available globally in system PATH
-            ffmpegExe = "ffmpeg"; 
+            ffmpegExe = "ffmpeg";
             _logger.LogWarning("ffmpeg.exe could not be found locally in the output directory. Will try to invoke it globally via system PATH.");
         }
         else
         {
             _logger.LogInformation("FFmpeg found locally at: {FFmpegPath}", ffmpegExe);
         }
-
         _ffmpegPath = ffmpegExe;
-        _logger.LogInformation("FFmpeg service initialized. FFmpeg path: {FFmpegPath}", _ffmpegPath);
+
+        // 2. Resolve ffprobe.exe
+        string? ffprobeExe = null;
+        if (!string.IsNullOrWhiteSpace(settings?.FFprobePath) && File.Exists(settings.FFprobePath))
+        {
+            ffprobeExe = settings.FFprobePath;
+        }
+        else
+        {
+            var ffmpegDir = Path.GetDirectoryName(_ffmpegPath);
+            var candidateProbePaths = new[]
+            {
+                !string.IsNullOrEmpty(ffmpegDir) ? Path.Combine(ffmpegDir, "ffprobe.exe") : null,
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "bin", "ffprobe.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "ffprobe.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools", "ffmpeg", "win-x64", "ffprobe.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffprobe.exe")
+            };
+            ffprobeExe = candidateProbePaths.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
+        }
+
+        if (string.IsNullOrEmpty(ffprobeExe))
+        {
+            ffprobeExe = "ffprobe";
+            _logger.LogWarning("ffprobe.exe could not be found locally in the output directory. Will try to invoke it globally via system PATH.");
+        }
+        else
+        {
+            _logger.LogInformation("FFprobe found locally at: {FFprobePath}", ffprobeExe);
+        }
+        _ffprobePath = ffprobeExe;
+
+        _logger.LogInformation("FFmpeg service initialized. FFmpeg path: {FFmpegPath}, FFprobe path: {FFprobePath}", _ffmpegPath, _ffprobePath);
     }
 
-    private string GetFfprobePath()
-    {
-        var ffmpegDir = Path.GetDirectoryName(_ffmpegPath);
-        var ffprobePath = !string.IsNullOrEmpty(ffmpegDir)
-            ? Path.Combine(ffmpegDir, "ffprobe.exe")
-            : "ffprobe";
-
-        if (!File.Exists(ffprobePath))
-        {
-            ffprobePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffprobe.exe");
-        }
-        if (!File.Exists(ffprobePath))
-        {
-            ffprobePath = "ffprobe";
-        }
-        return ffprobePath;
-    }
+    private string GetFfprobePath() => _ffprobePath;
 
     public async Task<double> GetVideoDurationAsync(string inputPath, CancellationToken cancellationToken)
     {

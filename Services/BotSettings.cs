@@ -7,4 +7,6 @@ public class BotSettings
     public string AdminId { get; set; } = string.Empty;
     public int OfflineMessageLimitMinutes { get; set; } = 5;
     public int MaxConcurrentEncodes { get; set; } = 2;
+    public string FFmpegPath { get; set; } = string.Empty;
+    public string FFprobePath { get; set; } = string.Empty;
 }
