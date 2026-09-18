@@ -33,7 +33,7 @@ public enum GifBackground
 public class UserSettings
 {
     public long UserId { get; set; }
-    public LongVideoAction LongVideo { get; set; } = LongVideoAction.Compress10s;
+    public LongVideoAction LongVideo { get; set; } = LongVideoAction.Trim;
     public CornerRadius Corners { get; set; } = CornerRadius.None;
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;

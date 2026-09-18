@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
+using Telegram.Bot.Exceptions;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
 using Telegram.Bot.Types.ReplyMarkups;
@@ -639,13 +640,17 @@ public class UpdateHandler
             },
             new[]
             {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnResetDefaults", settings.Language), "set_val:reset")
+            },
+            new[]
+            {
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.Language), "set_close")
             }
         });
 
         if (editMessageId.HasValue)
         {
-            await _bot.EditMessageText(
+            await SafeEditMessageTextAsync(
                 chatId: chatId,
                 messageId: editMessageId.Value,
                 text: text,
@@ -663,6 +668,31 @@ public class UpdateHandler
                 replyMarkup: keyboard,
                 cancellationToken: cancellationToken
             );
+        }
+    }
+
+    private async Task SafeEditMessageTextAsync(
+        ChatId chatId,
+        int messageId,
+        string text,
+        ParseMode parseMode = default,
+        InlineKeyboardMarkup? replyMarkup = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await _bot.EditMessageText(
+                chatId: chatId,
+                messageId: messageId,
+                text: text,
+                parseMode: parseMode,
+                replyMarkup: replyMarkup,
+                cancellationToken: cancellationToken
+            );
+        }
+        catch (ApiRequestException ex) when (ex.Message.Contains("message is not modified", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogDebug("EditMessageText ignored: message content is not modified.");
         }
     }
 
@@ -771,7 +801,7 @@ public class UpdateHandler
                 }
             });
 
-            await _bot.EditMessageText(
+            await SafeEditMessageTextAsync(
                 chatId: chatId,
                 messageId: messageId,
                 text: text,
@@ -815,7 +845,7 @@ public class UpdateHandler
                 }
             });
 
-            await _bot.EditMessageText(
+            await SafeEditMessageTextAsync(
                 chatId: chatId,
                 messageId: messageId,
                 text: text,
@@ -847,7 +877,7 @@ public class UpdateHandler
                 }
             });
 
-            await _bot.EditMessageText(
+            await SafeEditMessageTextAsync(
                 chatId: chatId,
                 messageId: messageId,
                 text: text,
@@ -879,7 +909,7 @@ public class UpdateHandler
                 }
             });
 
-            await _bot.EditMessageText(
+            await SafeEditMessageTextAsync(
                 chatId: chatId,
                 messageId: messageId,
                 text: text,
@@ -916,7 +946,7 @@ public class UpdateHandler
                 }
             });
 
-            await _bot.EditMessageText(
+            await SafeEditMessageTextAsync(
                 chatId: chatId,
                 messageId: messageId,
                 text: text,
@@ -931,6 +961,19 @@ public class UpdateHandler
         // Handle value updates
         if (data.StartsWith("set_val:"))
         {
+            if (data == "set_val:reset")
+            {
+                _userSettingsService.ResetSettings(userId, preserveLanguage: true);
+                var updatedSettings = _userSettingsService.GetSettings(userId);
+                await SendSettingsMenuAsync(chatId, userId, messageId, cancellationToken);
+                await _bot.AnswerCallbackQuery(
+                    query.Id,
+                    text: Localization.Get("ResetSuccessAlert", updatedSettings.Language),
+                    showAlert: false,
+                    cancellationToken: cancellationToken);
+                return;
+            }
+
             var parts = data.Split(':');
             if (parts.Length < 3)
             {

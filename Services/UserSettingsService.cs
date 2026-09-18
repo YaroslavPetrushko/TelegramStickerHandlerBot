@@ -198,6 +198,28 @@ public class UserSettingsService
         }
     }
 
+    public void ResetSettings(long userId, bool preserveLanguage = true)
+    {
+        lock (_lock)
+        {
+            var userSettings = GetSettings(userId);
+            var preservedLang = userSettings.Language;
+            var isWhitelisted = userSettings.IsWhitelisted;
+
+            userSettings.LongVideo = LongVideoAction.Compress10s;
+            userSettings.Corners = CornerRadius.None;
+            userSettings.ReformatStickers = true;
+            userSettings.RemoveGifBackground = GifBackground.None;
+            if (!preserveLanguage)
+            {
+                userSettings.Language = BotLanguage.UA;
+            }
+            userSettings.IsWhitelisted = isWhitelisted;
+
+            SaveSettingsToDb(userSettings);
+        }
+    }
+
     private UserSettings? LoadSettingsFromDb(long userId)
     {
         try
