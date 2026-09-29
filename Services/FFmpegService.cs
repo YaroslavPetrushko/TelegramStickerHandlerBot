@@ -400,8 +400,8 @@ public class FFmpegService
     {
         _logger.LogInformation("--> Executing Trim compression: Target duration {Duration:F2}s", duration);
 
-        int crf = 24;
-        int bitrateKbps = Math.Clamp((int)(1900.0 / duration), 120, 320);
+        int crf = 15;
+        int bitrateKbps = Math.Clamp((int)(1900.0 / duration), 120, 500);
 
         for (int attempt = 1; attempt <= 3; attempt++)
         {
@@ -455,9 +455,9 @@ public class FFmpegService
     {
         _logger.LogInformation("--> Executing Adaptive (top-down) compression: Target duration {Duration:F2}s", duration);
 
-        int crf = 22; // High initial quality
-        int bitrateKbps = Math.Clamp((int)(2000.0 / duration), 140, 320);
-        int maxAttempts = 4;
+        int crf = 10; // High initial quality
+        int bitrateKbps = Math.Clamp((int)(2000.0 / duration), 140, 1000);
+        int maxAttempts = 8;
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -512,8 +512,8 @@ public class FFmpegService
         _logger.LogInformation("--> Executing Heavy (bottom-up) compression: Target duration {Duration:F2}s", duration);
 
         // Pass 1: Baseline conservative parameters guaranteed to fit under 256 KB
-        int crf = 38;
-        int bitrateKbps = Math.Clamp((int)(1100.0 / duration), 35, 140);
+        int crf = 16;
+        int bitrateKbps = Math.Clamp((int)(1100.0 / duration), 35, 400);
         long bestSize = 0;
 
         string pass1Args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
