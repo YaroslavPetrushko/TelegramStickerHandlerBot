@@ -9,16 +9,18 @@ public class QueueItem
     public bool IsPhoto { get; set; }
     public string Extension { get; set; } = null!;
     public UserSettings Settings { get; set; } = null!;
+    public CancellationToken CancellationToken { get; set; }
 }
 
 public class UserMediaQueue
 {
     private readonly Func<QueueItem, CancellationToken, Task> _processor;
     private readonly Action? _onIdle;
-    private readonly SemaphoreSlim _semaphore = new(1, 1);
     private readonly object _lock = new();
-    private readonly Queue<QueueItem> _whitelistQueue = new();
-    private QueueItem? _pendingItem;
+    private readonly Queue<QueueItem> _queue = new();
+    private QueueItem? _currentlyProcessingItem;
+    private bool _isWorkerRunning;
+    private bool _isDetached;
     private CancellationTokenSource? _activeCts;
 
     public UserMediaQueue(Func<QueueItem, CancellationToken, Task> processor, Action? onIdle = null)
@@ -33,55 +35,51 @@ public class UserMediaQueue
         {
             lock (_lock)
             {
-                return _activeCts != null || _pendingItem != null || _whitelistQueue.Count > 0;
+                return _currentlyProcessingItem != null || _queue.Count > 0;
             }
         }
     }
 
-    public bool Enqueue(QueueItem item, bool isWhitelisted, CancellationToken globalToken)
+    public bool TryEnqueue(QueueItem item, bool isWhitelisted, out bool isFull)
     {
         lock (_lock)
         {
-            if (isWhitelisted)
+            if (_isDetached)
             {
-                _whitelistQueue.Enqueue(item);
-                if (_semaphore.CurrentCount > 0 && _activeCts == null)
-                {
-                    _ = StartProcessingAsync(globalToken);
-                }
+                isFull = false;
+                return false; // Queue has been detached; caller should re-acquire from dictionary
+            }
+
+            // Regular user: at most 1 currently processing + 1 waiting in queue (total capacity 2)
+            int inFlightCount = (_currentlyProcessingItem != null ? 1 : 0) + _queue.Count;
+            if (!isWhitelisted && inFlightCount >= 2)
+            {
+                isFull = true;
                 return true;
             }
 
-            // Regular user: can have at most 1 item currently processing and 1 pending item waiting.
-            if (_pendingItem == null)
+            _queue.Enqueue(item);
+            isFull = false;
+
+            if (!_isWorkerRunning)
             {
-                _pendingItem = item;
-                if (_semaphore.CurrentCount > 0 && _activeCts == null)
-                {
-                    _ = StartProcessingAsync(globalToken);
-                }
-                return true;
+                _isWorkerRunning = true;
+                _ = ProcessQueueAsync();
             }
 
-            // Both slots (running + waiting) are full
-            return false;
+            return true;
         }
     }
 
     public bool CancelActiveAndPending()
     {
-        bool cancelledAny = false;
         lock (_lock)
         {
-            if (_pendingItem != null)
-            {
-                _pendingItem = null;
-                cancelledAny = true;
-            }
+            bool cancelledAny = false;
 
-            if (_whitelistQueue.Count > 0)
+            if (_queue.Count > 0)
             {
-                _whitelistQueue.Clear();
+                _queue.Clear();
                 cancelledAny = true;
             }
 
@@ -97,42 +95,50 @@ public class UserMediaQueue
                     // Ignore
                 }
             }
+
+            return cancelledAny;
         }
-        return cancelledAny;
     }
 
-    private async Task StartProcessingAsync(CancellationToken globalToken)
+    public bool TryDetach()
+    {
+        lock (_lock)
+        {
+            if (IsActive)
+            {
+                return false;
+            }
+
+            _isDetached = true;
+            return true;
+        }
+    }
+
+    private async Task ProcessQueueAsync()
     {
         while (true)
         {
-            QueueItem? itemToProcess = null;
-            CancellationTokenSource localCts;
+            QueueItem itemToProcess;
+            CancellationTokenSource activeCts;
 
             lock (_lock)
             {
-                if (_whitelistQueue.Count > 0)
+                if (_queue.Count == 0)
                 {
-                    itemToProcess = _whitelistQueue.Dequeue();
-                }
-                else if (_pendingItem != null)
-                {
-                    itemToProcess = _pendingItem;
-                    _pendingItem = null;
+                    _currentlyProcessingItem = null;
+                    _isWorkerRunning = false;
+                    break;
                 }
 
-                if (itemToProcess == null)
-                {
-                    break; // No more items to process
-                }
-
-                _activeCts = CancellationTokenSource.CreateLinkedTokenSource(globalToken);
-                localCts = _activeCts;
+                itemToProcess = _queue.Dequeue();
+                _currentlyProcessingItem = itemToProcess;
+                _activeCts = CancellationTokenSource.CreateLinkedTokenSource(itemToProcess.CancellationToken);
+                activeCts = _activeCts;
             }
 
-            await _semaphore.WaitAsync();
             try
             {
-                await _processor(itemToProcess, localCts.Token);
+                await _processor(itemToProcess, activeCts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -145,13 +151,16 @@ public class UserMediaQueue
             }
             finally
             {
-                _semaphore.Release();
                 lock (_lock)
                 {
-                    localCts.Dispose();
-                    if (_activeCts == localCts)
+                    activeCts.Dispose();
+                    if (_activeCts == activeCts)
                     {
                         _activeCts = null;
+                    }
+                    if (_currentlyProcessingItem == itemToProcess)
+                    {
+                        _currentlyProcessingItem = null;
                     }
                 }
             }

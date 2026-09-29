@@ -392,25 +392,6 @@ public class UpdateHandler
         }
 
         // Enqueue the media file for user-specific sequential processing
-        var queue = _userQueues.GetOrAdd(userId, uid => new UserMediaQueue(async (item, token) =>
-        {
-            try
-            {
-                await ProcessMediaToStickerAsync(item.ChatId, item.UserId, item.MessageId, item.FileId, item.IsPhoto, item.Extension, item.Settings, token);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error processing queued media for user {UserId}", item.UserId);
-            }
-        }, () =>
-        {
-            // Clean up idle queue to prevent memory leak
-            if (_userQueues.TryGetValue(userId, out var currentQueue) && !currentQueue.IsActive)
-            {
-                _userQueues.TryRemove(new KeyValuePair<long, UserMediaQueue>(userId, currentQueue));
-            }
-        }));
-
         var queueItem = new QueueItem
         {
             ChatId = chatId,
@@ -419,10 +400,39 @@ public class UpdateHandler
             FileId = fileId,
             IsPhoto = isPhoto,
             Extension = extension,
-            Settings = settings
+            Settings = settings,
+            CancellationToken = cancellationToken
         };
 
-        if (!queue.Enqueue(queueItem, settings.IsWhitelisted, cancellationToken))
+        bool isFull = false;
+        while (true)
+        {
+            var queue = _userQueues.GetOrAdd(userId, uid => new UserMediaQueue(async (item, token) =>
+            {
+                try
+                {
+                    await ProcessMediaToStickerAsync(item.ChatId, item.UserId, item.MessageId, item.FileId, item.IsPhoto, item.Extension, item.Settings, token);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error processing queued media for user {UserId}", item.UserId);
+                }
+            }, () =>
+            {
+                // Clean up idle queue to prevent memory leak
+                if (_userQueues.TryGetValue(userId, out var currentQueue) && currentQueue.TryDetach())
+                {
+                    _userQueues.TryRemove(new KeyValuePair<long, UserMediaQueue>(userId, currentQueue));
+                }
+            }));
+
+            if (queue.TryEnqueue(queueItem, settings.IsWhitelisted, out isFull))
+            {
+                break;
+            }
+        }
+
+        if (isFull)
         {
             await _bot.SendMessage(
                 chatId: chatId,
@@ -1289,7 +1299,7 @@ public class UpdateHandler
         int count = 0;
         foreach (var (userId, queue) in _userQueues)
         {
-            if (!queue.IsActive)
+            if (queue.TryDetach())
             {
                 if (_userQueues.TryRemove(new KeyValuePair<long, UserMediaQueue>(userId, queue)))
                 {
