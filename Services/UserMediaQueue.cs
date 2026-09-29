@@ -10,6 +10,7 @@ public class QueueItem
     public string Extension { get; set; } = null!;
     public UserSettings Settings { get; set; } = null!;
     public CancellationToken CancellationToken { get; set; }
+    public Telegram.Bot.Types.Sticker? RawSticker { get; set; }
 }
 
 public class UserMediaQueue
@@ -40,7 +41,7 @@ public class UserMediaQueue
         }
     }
 
-    public bool TryEnqueue(QueueItem item, bool isWhitelisted, out bool isFull)
+    public bool TryEnqueue(QueueItem item, bool isWhitelisted, int maxQueueLimit, out bool isFull)
     {
         lock (_lock)
         {
@@ -50,9 +51,10 @@ public class UserMediaQueue
                 return false; // Queue has been detached; caller should re-acquire from dictionary
             }
 
-            // Regular user: at most 1 currently processing + 1 waiting in queue (total capacity 2)
+            // Regular user: at most maxQueueLimit in flight (processing + waiting in queue)
+            int limit = maxQueueLimit > 0 ? maxQueueLimit : 2;
             int inFlightCount = (_currentlyProcessingItem != null ? 1 : 0) + _queue.Count;
-            if (!isWhitelisted && inFlightCount >= 2)
+            if (!isWhitelisted && inFlightCount >= limit)
             {
                 isFull = true;
                 return true;

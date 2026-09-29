@@ -16,7 +16,7 @@ public class UpdateHandler
     private readonly BotSettings _botSettings;
     private readonly ILogger<UpdateHandler> _logger;
 
-    // Limit concurrent FFmpeg processes to protect CPU from overload
+    // Limit concurrent FFmpeg / media processing processes to protect CPU from overload
     private readonly SemaphoreSlim _ffmpegSemaphore;
 
     // Per-user sequential media processing queues (rate limiting)
@@ -172,6 +172,7 @@ public class UpdateHandler
                                  $"• *Status:* Healthy\n" +
                                  $"• *Active Users in Queue:* {activeUsers}\n" +
                                  $"• *FFmpeg Semaphore Slots:* {_ffmpegSemaphore.CurrentCount} / {_botSettings.MaxConcurrentEncodes} available\n" +
+                                 $"• *Max User Queue Limit:* {(_botSettings.MaxUserQueueLimit > 0 ? _botSettings.MaxUserQueueLimit : 2)}\n" +
                                  $"• *Memory Usage:* {GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB";
 
                 await _bot.SendMessage(
@@ -334,10 +335,26 @@ public class UpdateHandler
             // Check if sticker reformatting is disabled
             if (!settings.ReformatStickers)
             {
-                if (message.Chat.Type == ChatType.Private)
+                if (message.Chat.Type != ChatType.Private)
                 {
-                    await FetchAndSendOriginalStickerAsync(chatId, message.Id, sticker, settings, cancellationToken);
+                    return;
                 }
+
+                // Route through shared UserMediaQueue as well to protect from DoS and preserve ordering
+                var stickerQueueItem = new QueueItem
+                {
+                    ChatId = chatId,
+                    UserId = userId,
+                    MessageId = message.Id,
+                    FileId = sticker.FileId,
+                    IsPhoto = false,
+                    Extension = sticker.IsVideo ? ".webm" : (sticker.IsAnimated ? ".tgs" : ".webp"),
+                    Settings = settings,
+                    CancellationToken = cancellationToken,
+                    RawSticker = sticker
+                };
+
+                await EnqueueMediaItemAsync(userId, stickerQueueItem, settings, cancellationToken);
                 return;
             }
 
@@ -391,7 +408,7 @@ public class UpdateHandler
             return;
         }
 
-        // Enqueue the media file for user-specific sequential processing
+        // Enqueue regular media file for user-specific sequential processing
         var queueItem = new QueueItem
         {
             ChatId = chatId,
@@ -404,18 +421,32 @@ public class UpdateHandler
             CancellationToken = cancellationToken
         };
 
+        await EnqueueMediaItemAsync(userId, queueItem, settings, cancellationToken);
+    }
+
+    private async Task EnqueueMediaItemAsync(long userId, QueueItem queueItem, UserSettings settings, CancellationToken cancellationToken)
+    {
         bool isFull = false;
+        int maxUserQueue = _botSettings.MaxUserQueueLimit > 0 ? _botSettings.MaxUserQueueLimit : 2;
+
         while (true)
         {
             var queue = _userQueues.GetOrAdd(userId, uid => new UserMediaQueue(async (item, token) =>
             {
                 try
                 {
-                    await ProcessMediaToStickerAsync(item.ChatId, item.UserId, item.MessageId, item.FileId, item.IsPhoto, item.Extension, item.Settings, token);
+                    if (item.RawSticker != null)
+                    {
+                        await FetchAndSendOriginalStickerAsync(item.ChatId, item.MessageId, item.RawSticker, item.Settings, token);
+                    }
+                    else
+                    {
+                        await ProcessMediaToStickerAsync(item.ChatId, item.UserId, item.MessageId, item.FileId, item.IsPhoto, item.Extension, item.Settings, token);
+                    }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error processing queued media for user {UserId}", item.UserId);
+                    _logger.LogError(ex, "Error processing queued item for user {UserId}", item.UserId);
                 }
             }, () =>
             {
@@ -426,7 +457,7 @@ public class UpdateHandler
                 }
             }));
 
-            if (queue.TryEnqueue(queueItem, settings.IsWhitelisted, out isFull))
+            if (queue.TryEnqueue(queueItem, settings.IsWhitelisted, maxUserQueue, out isFull))
             {
                 break;
             }
@@ -435,9 +466,9 @@ public class UpdateHandler
         if (isFull)
         {
             await _bot.SendMessage(
-                chatId: chatId,
+                chatId: queueItem.ChatId,
                 text: Localization.Get("QueueFull", settings.Language),
-                replyParameters: new ReplyParameters { MessageId = message.Id },
+                replyParameters: new ReplyParameters { MessageId = queueItem.MessageId },
                 cancellationToken: cancellationToken
             );
         }
@@ -524,6 +555,7 @@ public class UpdateHandler
                     cancellationToken: cancellationToken
                 );
             }
+            _logger.LogInformation("Sticker was sent back in .webm format to chat {ChatId}, message {MessageId}", chatId, messageId);
 
             if (extension == ".webm" || extension == ".webp" || extension == ".tgs")
             {
@@ -1129,74 +1161,90 @@ public class UpdateHandler
                 cancellationToken: cancellationToken
             );
 
-            var file = await _bot.GetFile(sticker.FileId, cancellationToken);
-            if (string.IsNullOrEmpty(file.FilePath))
+            // Limit concurrent processing globally using Semaphore
+            _logger.LogInformation("Chat {ChatId} waiting for processing slot...", chatId);
+            await _ffmpegSemaphore.WaitAsync(cancellationToken);
+            _logger.LogInformation("Chat {ChatId} acquired processing slot. Starting sticker extraction.", chatId);
+
+            try
             {
-                throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
-            }
-
-            if (file.FileSize.HasValue)
-            {
-                _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
-            }
-
-            var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
-            Directory.CreateDirectory(tempDir);
-
-            string fileExtension = sticker.IsVideo ? ".webm" : (sticker.IsAnimated ? ".tgs" : ".webp");
-            string fileName = $"sticker{fileExtension}";
-            tempPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{fileExtension}");
-
-            using (var inputFs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                await _bot.DownloadFile(file.FilePath, inputFs, cancellationToken);
-            }
-
-            if (sticker.IsVideo)
-            {
-                using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                var file = await _bot.GetFile(sticker.FileId, cancellationToken);
+                if (string.IsNullOrEmpty(file.FilePath))
                 {
-                    await _bot.SendVideo(
-                        chatId: chatId,
-                        video: InputFile.FromStream(outputFs, fileName),
-                        replyParameters: new ReplyParameters { MessageId = messageId },
-                        cancellationToken: cancellationToken
-                    );
+                    throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
                 }
-            }
-            else if (sticker.IsAnimated)
-            {
-                using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+
+                if (file.FileSize.HasValue)
                 {
-                    await _bot.SendDocument(
-                        chatId: chatId,
-                        document: InputFile.FromStream(outputFs, fileName),
-                        replyParameters: new ReplyParameters { MessageId = messageId },
-                        cancellationToken: cancellationToken
-                    );
+                    _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
                 }
-            }
-            else
-            {
-                // Static webp sticker -> convert to png and send as photo
-                string tempPngPath = Path.Combine(tempDir, $"{Guid.NewGuid()}.png");
-                try
+
+                var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
+                Directory.CreateDirectory(tempDir);
+
+                string fileExtension = sticker.IsVideo ? ".webm" : (sticker.IsAnimated ? ".tgs" : ".webp");
+                string fileName = $"sticker{fileExtension}";
+                tempPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{fileExtension}");
+
+                using (var inputFs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    await _ffmpegService.ConvertToPngAsync(tempPath, tempPngPath, cancellationToken);
-                    using (var pngFs = new FileStream(tempPngPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    await _bot.DownloadFile(file.FilePath, inputFs, cancellationToken);
+                }
+
+                if (sticker.IsVideo)
+                {
+                    using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                     {
-                        await _bot.SendDocument(
+                        await _bot.SendVideo(
                             chatId: chatId,
-                            document: InputFile.FromStream(pngFs, "photo.png"),
+                            video: InputFile.FromStream(outputFs, fileName),
                             replyParameters: new ReplyParameters { MessageId = messageId },
                             cancellationToken: cancellationToken
                         );
                     }
+                    _logger.LogInformation("Sticker was sent back in .webm format to chat {ChatId}, message {MessageId}", chatId, messageId);
                 }
-                finally
+                else if (sticker.IsAnimated)
                 {
-                    TryDeleteFile(tempPngPath);
+                    using (var outputFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        await _bot.SendDocument(
+                            chatId: chatId,
+                            document: InputFile.FromStream(outputFs, fileName),
+                            replyParameters: new ReplyParameters { MessageId = messageId },
+                            cancellationToken: cancellationToken
+                        );
+                    }
+                    _logger.LogInformation("Sticker was sent back in .tgs format to chat {ChatId}, message {MessageId}", chatId, messageId);
                 }
+                else
+                {
+                    // Static webp sticker -> convert to png and send as photo
+                    string tempPngPath = Path.Combine(tempDir, $"{Guid.NewGuid()}.png");
+                    try
+                    {
+                        await _ffmpegService.ConvertToPngAsync(tempPath, tempPngPath, cancellationToken);
+                        using (var pngFs = new FileStream(tempPngPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            await _bot.SendDocument(
+                                chatId: chatId,
+                                document: InputFile.FromStream(pngFs, "photo.png"),
+                                replyParameters: new ReplyParameters { MessageId = messageId },
+                                cancellationToken: cancellationToken
+                            );
+                        }
+                        _logger.LogInformation("Sticker was sent back in .png format to chat {ChatId}, message {MessageId}", chatId, messageId);
+                    }
+                    finally
+                    {
+                        TryDeleteFile(tempPngPath);
+                    }
+                }
+            }
+            finally
+            {
+                _ffmpegSemaphore.Release();
+                _logger.LogInformation("Chat {ChatId} released processing slot.", chatId);
             }
 
             _userSettingsService.IncrementStat("StickersReformatted");
