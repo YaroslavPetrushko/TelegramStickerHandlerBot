@@ -79,18 +79,7 @@ public class UpdateHandler
         }
 
         // Determine if user is admin
-        bool isAdmin = false;
-        if (userId > 0 && !string.IsNullOrEmpty(_botSettings.AdminId))
-        {
-            if (long.TryParse(_botSettings.AdminId, out long adminIdVal))
-            {
-                isAdmin = userId == adminIdVal;
-            }
-            else
-            {
-                isAdmin = _botSettings.AdminId.Equals(userId.ToString(), StringComparison.OrdinalIgnoreCase);
-            }
-        }
+        bool isAdmin = IsAdmin(userId);
 
         // Handle text commands
         if (message.Text is { } text)
@@ -182,7 +171,7 @@ public class UpdateHandler
                 var statusText = $"🏥 *Bot Status (Health Check)*\n\n" +
                                  $"• *Status:* Healthy\n" +
                                  $"• *Active Users in Queue:* {activeUsers}\n" +
-                                 $"• *FFmpeg Semaphore Slots:* {_ffmpegSemaphore.CurrentCount} / 2 available\n" +
+                                 $"• *FFmpeg Semaphore Slots:* {_ffmpegSemaphore.CurrentCount} / {_botSettings.MaxConcurrentEncodes} available\n" +
                                  $"• *Memory Usage:* {GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB";
 
                 await _bot.SendMessage(
@@ -413,6 +402,13 @@ public class UpdateHandler
             {
                 _logger.LogError(ex, "Error processing queued media for user {UserId}", item.UserId);
             }
+        }, () =>
+        {
+            // Clean up idle queue to prevent memory leak
+            if (_userQueues.TryGetValue(userId, out var currentQueue) && !currentQueue.IsActive)
+            {
+                _userQueues.TryRemove(new KeyValuePair<long, UserMediaQueue>(userId, currentQueue));
+            }
         }));
 
         var queueItem = new QueueItem
@@ -529,6 +525,21 @@ public class UpdateHandler
             }
 
             await _bot.DeleteMessage(chatId, progressMessage.Id, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Sticker processing was cancelled for chat {ChatId}, message {MessageId}", chatId, messageId);
+            if (progressMessage != null)
+            {
+                try
+                {
+                    await _bot.DeleteMessage(chatId, progressMessage.Id, CancellationToken.None);
+                }
+                catch
+                {
+                    // Ignore deletion failure on cancellation
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -671,6 +682,185 @@ public class UpdateHandler
         }
     }
 
+    private async Task SendDurationSubmenuAsync(long chatId, long userId, int messageId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        string activeTrim = settings.LongVideo == LongVideoAction.Trim ? " ✅" : "";
+        string activeCompress10s = settings.LongVideo == LongVideoAction.Compress10s ? " ✅" : "";
+        string activeCompressAdaptive = settings.LongVideo == LongVideoAction.CompressAdaptive ? " ✅" : "";
+        string activeCompressHeavy = settings.LongVideo == LongVideoAction.CompressHeavy ? " ✅" : "";
+
+        string text = Localization.Get("SubLongVideoTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptTrim", settings.Language)}{activeTrim}", "set_val:dur:trim"),
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompress10s", settings.Language)}{activeCompress10s}", "set_val:dur:compress10s")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompressAdaptive", settings.Language)}{activeCompressAdaptive}", "set_val:dur:adaptive"),
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompressHeavy", settings.Language)}{activeCompressHeavy}", "set_val:dur:heavy")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId: chatId,
+            messageId: messageId,
+            text: text,
+            parseMode: ParseMode.Markdown,
+            replyMarkup: keyboard,
+            cancellationToken: cancellationToken
+        );
+    }
+
+    private async Task SendCornersSubmenuAsync(long chatId, long userId, int messageId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        string activeNone = settings.Corners == CornerRadius.None ? " ✅" : "";
+        string activeSmall = settings.Corners == CornerRadius.Small ? " ✅" : "";
+        string activeMedium = settings.Corners == CornerRadius.Medium ? " ✅" : "";
+        string activeLarge = settings.Corners == CornerRadius.Large ? " ✅" : "";
+        string activeCircle = settings.Corners == CornerRadius.Circle ? " ✅" : "";
+
+        string text = Localization.Get("SubCornersTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptNone", settings.Language)}{activeNone}", "set_val:cor:none"),
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptSmall", settings.Language)}{activeSmall}", "set_val:cor:small")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptMedium", settings.Language)}{activeMedium}", "set_val:cor:medium"),
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptLarge", settings.Language)}{activeLarge}", "set_val:cor:large")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCircle", settings.Language)}{activeCircle}", "set_val:cor:circle")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId: chatId,
+            messageId: messageId,
+            text: text,
+            parseMode: ParseMode.Markdown,
+            replyMarkup: keyboard,
+            cancellationToken: cancellationToken
+        );
+    }
+
+    private async Task SendReformatSubmenuAsync(long chatId, long userId, int messageId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        string activeOn = settings.ReformatStickers ? " ✅" : "";
+        string activeOff = !settings.ReformatStickers ? " ✅" : "";
+
+        string text = Localization.Get("SubReformatTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptEnabled", settings.Language)}{activeOn}", "set_val:ref:on"),
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptDisabled", settings.Language)}{activeOff}", "set_val:ref:off")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId: chatId,
+            messageId: messageId,
+            text: text,
+            parseMode: ParseMode.Markdown,
+            replyMarkup: keyboard,
+            cancellationToken: cancellationToken
+        );
+    }
+
+    private async Task SendLanguageSubmenuAsync(long chatId, long userId, int messageId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        string activeUa = settings.Language == BotLanguage.UA ? " ✅" : "";
+        string activeEng = settings.Language == BotLanguage.ENG ? " ✅" : "";
+
+        string text = Localization.Get("SubLangTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"Українська 🇺🇦{activeUa}", "set_val:lng:ua"),
+                InlineKeyboardButton.WithCallbackData($"English 🇬🇧{activeEng}", "set_val:lng:eng")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId: chatId,
+            messageId: messageId,
+            text: text,
+            parseMode: ParseMode.Markdown,
+            replyMarkup: keyboard,
+            cancellationToken: cancellationToken
+        );
+    }
+
+    private async Task SendRemoveBgSubmenuAsync(long chatId, long userId, int messageId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        string activeNone = settings.RemoveGifBackground == GifBackground.None ? " ✅" : "";
+        string activeBlack = settings.RemoveGifBackground == GifBackground.Black ? " ✅" : "";
+        string activeWhite = settings.RemoveGifBackground == GifBackground.White ? " ✅" : "";
+
+        string text = Localization.Get("SubRemoveBgTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgNone", settings.Language)}{activeNone}", "set_val:bg:none")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgBlack", settings.Language)}{activeBlack}", "set_val:bg:black"),
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgWhite", settings.Language)}{activeWhite}", "set_val:bg:white")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId: chatId,
+            messageId: messageId,
+            text: text,
+            parseMode: ParseMode.Markdown,
+            replyMarkup: keyboard,
+            cancellationToken: cancellationToken
+        );
+    }
+
     private async Task SafeEditMessageTextAsync(
         ChatId chatId,
         int messageId,
@@ -710,24 +900,10 @@ public class UpdateHandler
         }
 
         _logger.LogInformation("Callback query '{Data}' received from user {UserId}", data, userId);
-        var settings = _userSettingsService.GetSettings(userId);
 
         if (data.StartsWith("delete_whitelist:"))
         {
-            bool userIsAdmin = false;
-            if (userId > 0 && !string.IsNullOrEmpty(_botSettings.AdminId))
-            {
-                if (long.TryParse(_botSettings.AdminId, out long adminIdVal))
-                {
-                    userIsAdmin = userId == adminIdVal;
-                }
-                else
-                {
-                    userIsAdmin = _botSettings.AdminId.Equals(userId.ToString(), StringComparison.OrdinalIgnoreCase);
-                }
-            }
-
-            if (!userIsAdmin)
+            if (!IsAdmin(userId))
             {
                 await _bot.AnswerCallbackQuery(
                     query.Id, 
@@ -776,184 +952,35 @@ public class UpdateHandler
 
         if (data == "set_menu:duration")
         {
-            string activeTrim = settings.LongVideo == LongVideoAction.Trim ? " ✅" : "";
-            string activeCompress10s = settings.LongVideo == LongVideoAction.Compress10s ? " ✅" : "";
-            string activeCompressAdaptive = settings.LongVideo == LongVideoAction.CompressAdaptive ? " ✅" : "";
-            string activeCompressHeavy = settings.LongVideo == LongVideoAction.CompressHeavy ? " ✅" : "";
-
-            string text = Localization.Get("SubLongVideoTitle", settings.Language);
-
-            var keyboard = new InlineKeyboardMarkup(new[]
-            {
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptTrim", settings.Language)}{activeTrim}", "set_val:dur:trim"),
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompress10s", settings.Language)}{activeCompress10s}", "set_val:dur:compress10s")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompressAdaptive", settings.Language)}{activeCompressAdaptive}", "set_val:dur:adaptive"),
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCompressHeavy", settings.Language)}{activeCompressHeavy}", "set_val:dur:heavy")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
-                }
-            });
-
-            await SafeEditMessageTextAsync(
-                chatId: chatId,
-                messageId: messageId,
-                text: text,
-                parseMode: ParseMode.Markdown,
-                replyMarkup: keyboard,
-                cancellationToken: cancellationToken
-            );
+            await SendDurationSubmenuAsync(chatId, userId, messageId, cancellationToken);
             await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
             return;
         }
 
         if (data == "set_menu:corners")
         {
-            string activeNone = settings.Corners == CornerRadius.None ? " ✅" : "";
-            string activeSmall = settings.Corners == CornerRadius.Small ? " ✅" : "";
-            string activeMedium = settings.Corners == CornerRadius.Medium ? " ✅" : "";
-            string activeLarge = settings.Corners == CornerRadius.Large ? " ✅" : "";
-            string activeCircle = settings.Corners == CornerRadius.Circle ? " ✅" : "";
-
-            string text = Localization.Get("SubCornersTitle", settings.Language);
-
-            var keyboard = new InlineKeyboardMarkup(new[]
-            {
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptNone", settings.Language)}{activeNone}", "set_val:cor:none"),
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptSmall", settings.Language)}{activeSmall}", "set_val:cor:small")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptMedium", settings.Language)}{activeMedium}", "set_val:cor:medium"),
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptLarge", settings.Language)}{activeLarge}", "set_val:cor:large")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptCircle", settings.Language)}{activeCircle}", "set_val:cor:circle")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
-                }
-            });
-
-            await SafeEditMessageTextAsync(
-                chatId: chatId,
-                messageId: messageId,
-                text: text,
-                parseMode: ParseMode.Markdown,
-                replyMarkup: keyboard,
-                cancellationToken: cancellationToken
-            );
+            await SendCornersSubmenuAsync(chatId, userId, messageId, cancellationToken);
             await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
             return;
         }
 
         if (data == "set_menu:reformat")
         {
-            string activeOn = settings.ReformatStickers ? " ✅" : "";
-            string activeOff = !settings.ReformatStickers ? " ✅" : "";
-
-            string text = Localization.Get("SubReformatTitle", settings.Language);
-
-            var keyboard = new InlineKeyboardMarkup(new[]
-            {
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptEnabled", settings.Language)}{activeOn}", "set_val:ref:on"),
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnOptDisabled", settings.Language)}{activeOff}", "set_val:ref:off")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
-                }
-            });
-
-            await SafeEditMessageTextAsync(
-                chatId: chatId,
-                messageId: messageId,
-                text: text,
-                parseMode: ParseMode.Markdown,
-                replyMarkup: keyboard,
-                cancellationToken: cancellationToken
-            );
+            await SendReformatSubmenuAsync(chatId, userId, messageId, cancellationToken);
             await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
             return;
         }
 
         if (data == "set_menu:language")
         {
-            string activeUa = settings.Language == BotLanguage.UA ? " ✅" : "";
-            string activeEng = settings.Language == BotLanguage.ENG ? " ✅" : "";
-
-            string text = Localization.Get("SubLangTitle", settings.Language);
-
-            var keyboard = new InlineKeyboardMarkup(new[]
-            {
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"Українська 🇺🇦{activeUa}", "set_val:lng:ua"),
-                    InlineKeyboardButton.WithCallbackData($"English 🇬🇧{activeEng}", "set_val:lng:eng")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
-                }
-            });
-
-            await SafeEditMessageTextAsync(
-                chatId: chatId,
-                messageId: messageId,
-                text: text,
-                parseMode: ParseMode.Markdown,
-                replyMarkup: keyboard,
-                cancellationToken: cancellationToken
-            );
+            await SendLanguageSubmenuAsync(chatId, userId, messageId, cancellationToken);
             await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
             return;
         }
 
         if (data == "set_menu:removebg")
         {
-            string activeNone = settings.RemoveGifBackground == GifBackground.None ? " ✅" : "";
-            string activeBlack = settings.RemoveGifBackground == GifBackground.Black ? " ✅" : "";
-            string activeWhite = settings.RemoveGifBackground == GifBackground.White ? " ✅" : "";
-
-            string text = Localization.Get("SubRemoveBgTitle", settings.Language);
-
-            var keyboard = new InlineKeyboardMarkup(new[]
-            {
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgNone", settings.Language)}{activeNone}", "set_val:bg:none")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgBlack", settings.Language)}{activeBlack}", "set_val:bg:black"),
-                    InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgWhite", settings.Language)}{activeWhite}", "set_val:bg:white")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
-                }
-            });
-
-            await SafeEditMessageTextAsync(
-                chatId: chatId,
-                messageId: messageId,
-                text: text,
-                parseMode: ParseMode.Markdown,
-                replyMarkup: keyboard,
-                cancellationToken: cancellationToken
-            );
+            await SendRemoveBgSubmenuAsync(chatId, userId, messageId, cancellationToken);
             await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
             return;
         }
@@ -1038,26 +1065,31 @@ public class UpdateHandler
                 }
             });
 
-            // Redirect route to display updated settings checkbox
-            string redirectMenu = category switch
+            // Answer callback query first
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+
+            // Re-render submenu to reflect newly selected option
+            switch (category)
             {
-                "dur" => "set_menu:duration",
-                "cor" => "set_menu:corners",
-                "ref" => "set_menu:reformat",
-                "lng" => "set_menu:language",
-                "bg" => "set_menu:removebg",
-                _ => "set_menu:main"
-            };
-            
-            var fakeQuery = new CallbackQuery
-            {
-                Id = query.Id,
-                From = query.From,
-                Message = query.Message,
-                Data = redirectMenu
-            };
-            
-            await HandleCallbackQueryAsync(fakeQuery, cancellationToken);
+                case "dur":
+                    await SendDurationSubmenuAsync(chatId, userId, messageId, cancellationToken);
+                    break;
+                case "cor":
+                    await SendCornersSubmenuAsync(chatId, userId, messageId, cancellationToken);
+                    break;
+                case "ref":
+                    await SendReformatSubmenuAsync(chatId, userId, messageId, cancellationToken);
+                    break;
+                case "lng":
+                    await SendLanguageSubmenuAsync(chatId, userId, messageId, cancellationToken);
+                    break;
+                case "bg":
+                    await SendRemoveBgSubmenuAsync(chatId, userId, messageId, cancellationToken);
+                    break;
+                default:
+                    await SendSettingsMenuAsync(chatId, userId, messageId, cancellationToken);
+                    break;
+            }
             return;
         }
 
@@ -1160,6 +1192,21 @@ public class UpdateHandler
             _userSettingsService.IncrementStat("StickersReformatted");
             await _bot.DeleteMessage(chatId, progressMessage.Id, cancellationToken);
         }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Fetching original sticker was cancelled for chat {ChatId}, message {MessageId}", chatId, messageId);
+            if (progressMessage != null)
+            {
+                try
+                {
+                    await _bot.DeleteMessage(chatId, progressMessage.Id, CancellationToken.None);
+                }
+                catch
+                {
+                    // Ignore deletion failure on cancellation
+                }
+            }
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error fetching original sticker for chat {ChatId}, message {MessageId}", chatId, messageId);
@@ -1224,6 +1271,36 @@ public class UpdateHandler
             parseMode: ParseMode.Markdown,
             cancellationToken: cancellationToken
         );
+    }
+
+    private bool IsAdmin(long userId)
+    {
+        if (userId <= 0 || string.IsNullOrWhiteSpace(_botSettings.AdminId))
+            return false;
+
+        if (long.TryParse(_botSettings.AdminId, out long adminIdVal))
+            return userId == adminIdVal;
+
+        return _botSettings.AdminId.Equals(userId.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void CleanupIdleQueues()
+    {
+        int count = 0;
+        foreach (var (userId, queue) in _userQueues)
+        {
+            if (!queue.IsActive)
+            {
+                if (_userQueues.TryRemove(new KeyValuePair<long, UserMediaQueue>(userId, queue)))
+                {
+                    count++;
+                }
+            }
+        }
+        if (count > 0)
+        {
+            _logger.LogInformation("Cleaned up {Count} idle user media queues.", count);
+        }
     }
 
     public Task HandleErrorAsync(Exception exception, CancellationToken cancellationToken)
