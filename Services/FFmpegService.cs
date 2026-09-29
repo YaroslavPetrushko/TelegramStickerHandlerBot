@@ -9,11 +9,14 @@ public class FFmpegService
     private readonly ILogger<FFmpegService> _logger;
     private readonly string _ffmpegPath;
     private readonly string _ffprobePath;
+    private readonly int _processTimeoutSeconds;
 
     public FFmpegService(ILogger<FFmpegService> logger, IOptions<BotSettings> botSettings)
     {
         _logger = logger;
         var settings = botSettings?.Value;
+
+        _processTimeoutSeconds = settings?.ProcessTimeoutSeconds > 0 ? settings.ProcessTimeoutSeconds : 60;
 
         // 1. Resolve ffmpeg.exe
         string? ffmpegExe = null;
@@ -75,32 +78,49 @@ public class FFmpegService
         }
         _ffprobePath = ffprobeExe;
 
-        _logger.LogInformation("FFmpeg service initialized. FFmpeg path: {FFmpegPath}, FFprobe path: {FFprobePath}", _ffmpegPath, _ffprobePath);
+        _logger.LogInformation("FFmpeg service initialized. FFmpeg path: {FFmpegPath}, FFprobe path: {FFprobePath}, ProcessTimeout: {ProcessTimeoutSeconds}s", 
+            _ffmpegPath, _ffprobePath, _processTimeoutSeconds);
     }
 
     private string GetFfprobePath() => _ffprobePath;
 
-    private async Task WaitForProcessWithCancellationAsync(Process process, CancellationToken cancellationToken)
+    private async Task WaitForProcessWithCancellationAsync(Process process, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(_processTimeoutSeconds);
+        using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+
         try
         {
-            await process.WaitForExitAsync(cancellationToken);
+            await process.WaitForExitAsync(linkedCts.Token);
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogError("FFmpeg/FFprobe process (PID {ProcessId}) exceeded execution timeout of {TimeoutSeconds}s. Terminating process.", 
+                process.Id, effectiveTimeout.TotalSeconds);
+            TryKillProcessTree(process);
+            throw new TimeoutException($"Process timed out after {effectiveTimeout.TotalSeconds} seconds.");
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    _logger.LogInformation("Killing FFmpeg/FFprobe process (PID {ProcessId}) due to cancellation.", process.Id);
-                    process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to kill process on cancellation.");
-            }
+            _logger.LogInformation("Killing FFmpeg/FFprobe process (PID {ProcessId}) due to cancellation.", process.Id);
+            TryKillProcessTree(process);
             throw;
+        }
+    }
+
+    private void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to kill process tree for PID {ProcessId}.", process.Id);
         }
     }
 
@@ -122,8 +142,10 @@ public class FFmpegService
         {
             using var process = new Process { StartInfo = startInfo };
             process.Start();
-            var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-            await WaitForProcessWithCancellationAsync(process, cancellationToken);
+
+            var readOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await WaitForProcessWithCancellationAsync(process, cancellationToken, TimeSpan.FromSeconds(Math.Min(15, _processTimeoutSeconds)));
+            var output = await readOutputTask;
 
             if (process.ExitCode == 0 && double.TryParse(output.Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double duration))
             {
@@ -160,8 +182,10 @@ public class FFmpegService
         {
             using var process = new Process { StartInfo = startInfo };
             process.Start();
-            var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-            await WaitForProcessWithCancellationAsync(process, cancellationToken);
+
+            var readOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await WaitForProcessWithCancellationAsync(process, cancellationToken, TimeSpan.FromSeconds(Math.Min(15, _processTimeoutSeconds)));
+            var output = await readOutputTask;
 
             if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
             {

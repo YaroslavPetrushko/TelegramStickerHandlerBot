@@ -173,6 +173,7 @@ public class UpdateHandler
                                  $"• *Active Users in Queue:* {activeUsers}\n" +
                                  $"• *FFmpeg Semaphore Slots:* {_ffmpegSemaphore.CurrentCount} / {_botSettings.MaxConcurrentEncodes} available\n" +
                                  $"• *Max User Queue Limit:* {(_botSettings.MaxUserQueueLimit > 0 ? _botSettings.MaxUserQueueLimit : 2)}\n" +
+                                 $"• *Process Timeout:* {(_botSettings.ProcessTimeoutSeconds > 0 ? _botSettings.ProcessTimeoutSeconds : 60)}s\n" +
                                  $"• *Memory Usage:* {GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB";
 
                 await _bot.SendMessage(
