@@ -459,6 +459,10 @@ public class FFmpegService
         int bitrateKbps = Math.Clamp((int)(2000.0 / duration), 140, 1000);
         int maxAttempts = 8;
 
+        int prevOverLimitBitrate = 0;
+        int prevOverLimitCrf = 0;
+        bool hasOverLimit = false;
+
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
             string args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
@@ -477,8 +481,65 @@ public class FFmpegService
                 {
                     _logger.LogInformation("[Adaptive Success] Top-down candidate accepted on attempt {Attempt}/{MaxAttempts} ({SizeKB:F2} KB <= 256 KB, crf={Crf}, bitrate={Bitrate}Kbps).", 
                         attempt, maxAttempts, size / 1024.0, crf, bitrateKbps);
+
+                    // Mini-step: If we stepped down from an overflowing attempt and have > 10 KB margin to 256 KB limit,
+                    // interpolate a midpoint candidate between the failing high-quality pass and the current safe pass.
+                    long marginBytes = (256 * 1024) - size;
+                    if (hasOverLimit && marginBytes > 10 * 1024)
+                    {
+                        int midBitrate = (prevOverLimitBitrate + bitrateKbps) / 2;
+                        int midCrf = (prevOverLimitCrf + crf) / 2;
+
+                        if (midBitrate > bitrateKbps || midCrf < crf)
+                        {
+                            string candidatePath = outputPath + ".ministep.webm";
+                            try
+                            {
+                                _logger.LogInformation("[Adaptive Mini-Step] Current size is {SizeKB:F2} KB (margin: {MarginKB:F2} KB). Testing midpoint: bitrate={MidBitrate}Kbps (prev failed: {HighBitrate}Kbps, current: {LowBitrate}Kbps), crf={MidCrf} (prev: {HighCrf}, current: {LowCrf})",
+                                    size / 1024.0, marginBytes / 1024.0, midBitrate, prevOverLimitBitrate, bitrateKbps, midCrf, prevOverLimitCrf, crf);
+
+                                string miniStepArgs = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {midCrf} -b:v {midBitrate}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
+                                await RunFFmpegCommandAsync(miniStepArgs, cancellationToken);
+
+                                if (File.Exists(candidatePath))
+                                {
+                                    long candidateSize = new FileInfo(candidatePath).Length;
+                                    _logger.LogInformation("[Adaptive Mini-Step] Candidate output size: {CandidateSizeKB:F2} KB (limit: 256 KB)", candidateSize / 1024.0);
+
+                                    if (candidateSize <= 256 * 1024)
+                                    {
+                                        File.Copy(candidatePath, outputPath, overwrite: true);
+                                        _logger.LogInformation("[Adaptive Mini-Step Success] Candidate accepted ({CandidateSizeKB:F2} KB <= 256 KB, crf={Crf}, bitrate={Bitrate}Kbps). Quality boosted.",
+                                            candidateSize / 1024.0, midCrf, midBitrate);
+                                    }
+                                    else
+                                    {
+                                        _logger.LogInformation("[Adaptive Mini-Step Overflow] Candidate exceeded 256 KB ({CandidateSizeKB:F2} KB). Retaining safe attempt {Attempt} ({SizeKB:F2} KB).",
+                                            candidateSize / 1024.0, attempt, size / 1024.0);
+                                    }
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.LogWarning(ex, "[Adaptive Mini-Step] Failed during mini-step execution. Retaining safe attempt {Attempt}.", attempt);
+                            }
+                            finally
+                            {
+                                if (File.Exists(candidatePath))
+                                {
+                                    try { File.Delete(candidatePath); } catch { }
+                                }
+                            }
+                        }
+                    }
+
                     return;
                 }
+
+                // File exceeds 256 KB: record overflowing parameters before stepping down
+                prevOverLimitBitrate = bitrateKbps;
+                prevOverLimitCrf = crf;
+                hasOverLimit = true;
 
                 // File exceeds 256 KB: calculate dynamic step-down ratio to target ~235 KB
                 double ratio = (235.0 * 1024.0) / size;
