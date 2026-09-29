@@ -1,5 +1,5 @@
 # 🎬 Telegram Media Encoder Bot
-A lightweight, robust, and highly configurable Telegram bot built on **.NET 8.0** that automates the conversion of various media files (photos, videos, GIFs, documents, and stickers) into compliant Telegram **WebM Video Stickers** (`.webm`).
+A lightweight, robust, and highly configurable Telegram bot built on **.NET 10.0** that automates the conversion of various media files (photos, videos, GIFs, documents, and stickers) into compliant Telegram **WebM Video Stickers** (`.webm`).
 It uses **FFmpeg** under the hood for hardware/software video filtering and encoding, and supports a rich set of user-specific configurations via an interactive inline settings menu.
 ---
 ## ✨ Features
@@ -17,16 +17,16 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 - **Dual Localization**: Fully localized in **Ukrainian 🇺🇦** and **English 🇬🇧**.
 - **Performance, Safety & Persistence**:
     - **SQLite Database Integration**: Thread-safe user configuration persistence with automatic schema generation and one-time JSON settings migration (`usersettings.json` to `usersettings.db`).
-    - **Auto Temp Cleanup**: Automated housekeeping at startup that clears any orphaned files from the `temp/` folder.
+    - **Auto Temp Cleanup**: Automated housekeeping at startup and periodic background purge of files older than 1 hour from the `temp/` folder.
     - Concurrency control via a global semaphore to prevent CPU starvation from concurrent FFmpeg processes.
     - Discards old messages sent while the bot was offline.
 ---
 ## 🛠️ Tech Stack & Dependencies
-- **Runtime**: [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- **Telegram APIs**: [Telegram.Bot v22.10.1](https://github.com/TelegramBots/Telegram.Bot)
-- **Database**: [Microsoft.Data.Sqlite v8.0.8](https://www.nuget.org/packages/Microsoft.Data.Sqlite) for lightweight SQLite operations.
+- **Runtime**: [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- **Telegram APIs**: [Telegram.Bot v22.10.3.1](https://github.com/TelegramBots/Telegram.Bot)
+- **Database**: [Microsoft.Data.Sqlite v10.0.12](https://www.nuget.org/packages/Microsoft.Data.Sqlite) for lightweight SQLite operations.
 - **Video Engine**: FFmpeg (integrated via [FFMpegInstaller.Windows.x64](https://www.nuget.org/packages/FFMpegInstaller.Windows.x64) for local Windows builds, with global fallback for Linux/Docker environments).
-- **Configuration & DI**: `Microsoft.Extensions.Hosting` and `Microsoft.Extensions.DependencyInjection`
+- **Configuration & DI**: `Microsoft.Extensions.Hosting v10.0.12` and `Microsoft.Extensions.Configuration.Binder v10.0.12`
 ---
 ## 📁 Project Structure
 ```
@@ -36,7 +36,7 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 ├── usersettings.db             # Local SQLite database persisting user settings
 ├── usersettings.json.bak       # Backup of legacy JSON configurations (created after migration)
 └── Services/
-    ├── BotBackgroundService.cs # IHostedService running the update loop and cleaning temp files on start
+    ├── BotBackgroundService.cs # IHostedService running the update loop and cleaning temp files
     ├── BotSettings.cs          # Strong-typed representation of appsettings.json config
     ├── UserSettings.cs         # Settings models and enums (Language, Rounding, Compression)
     ├── UserSettingsService.cs  # Thread-safe SQLite manager for loading/storing user settings
@@ -47,7 +47,7 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 ---
 ## 🚀 Setup & Installation
 ### 1. Prerequisites
-- Install [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+- Install [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 - Download and install [FFmpeg](https://ffmpeg.org/download.html) and ensure it's in your system `PATH` (if not running on Windows, where the NuGet package auto-extracts it).
 ### 2. Configuration
 Create/edit `appsettings.json` in the root of the project:
@@ -76,6 +76,7 @@ dotnet run
     - **Corner Rounding** (None, Small, Medium, Large, Circle)
     - **Sticker Reformatting** (Toggle processing of incoming stickers)
     - **Chroma Key BG Removal** (None, Black, White)
+    - **Reset to Defaults** (Restores all options to default while preserving language)
 ---
 ## 📋 Planned / Work In Progress
 - **Integrated Sticker Pack Management**: Use Telegram Bot API methods (`CreateNewStickerSet`, `AddStickerToSet`, `DeleteStickerFromSet`), so users can manage their sticker packs directly through bot.
