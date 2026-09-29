@@ -208,16 +208,16 @@ public class FFmpegService
         string inputPath, 
         string outputPath, 
         bool isPhoto, 
-        LongVideoAction longVideo, 
+        VideoCompressionCategory compressionCategory, 
+        VideoCompressionMode compressionMode, 
+        VideoSpeed videoSpeed, 
         CornerRadius corners, 
         GifBackground removeGifBg,
         CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Converting {InputPath} to WebM sticker at {OutputPath}. IsPhoto: {IsPhoto}, LongVideoAction: {LongVideo}, Corners: {Corners}, RemoveGifBg: {RemoveGifBg}", 
-            inputPath, outputPath, isPhoto, longVideo, corners, removeGifBg);
-
         string effectiveInputPath = inputPath;
         string? tempPngPath = null;
+        string? candidatePath = null;
 
         try
         {
@@ -226,7 +226,7 @@ public class FFmpegService
             if (isPhoto && Path.GetExtension(inputPath).ToLower() == ".webp")
             {
                 tempPngPath = Path.Combine(Path.GetDirectoryName(inputPath)!, $"{Guid.NewGuid()}.png");
-                _logger.LogInformation("Input is WebP photo. Converting to temporary PNG first to preserve alpha channel: {TempPngPath}", tempPngPath);
+                _logger.LogInformation("Input is WebP photo. Pre-converting to temporary PNG to preserve alpha channel: {TempPngPath}", tempPngPath);
                 
                 var pngStartInfo = new ProcessStartInfo
                 {
@@ -254,232 +254,119 @@ public class FFmpegService
                 }
             }
 
-            double duration = 3.0;
-            int bitrateKbps = 300;
-            string inputDecoder = "";
-            double speedupFactor = 1.0;
-
-            if (!isPhoto)
+            // Common filter pipeline builder: ensures original aspect ratio is preserved without empty/extra pixels
+            string BuildFilterGraph(double speedup)
             {
-                // Bugfix 2: For WebM inputs with transparency (VP9/VP8), we must explicitly set
-                // the libvpx-vp9/libvpx decoder before the input flag to preserve the alpha channel track.
-                var codec = await GetVideoCodecAsync(inputPath, cancellationToken);
-                if (codec == "vp9")
-                {
-                    inputDecoder = "-c:v libvpx-vp9 ";
-                    _logger.LogInformation("WebM input uses VP9. Using libvpx-vp9 input decoder to preserve alpha.");
-                }
-                else if (codec == "vp8")
-                {
-                    inputDecoder = "-c:v libvpx ";
-                    _logger.LogInformation("WebM input uses VP8. Using libvpx input decoder to preserve alpha.");
-                }
-
-                var probedDuration = await GetVideoDurationAsync(inputPath, cancellationToken);
-                if (probedDuration > 0.1)
-                {
-                    if (probedDuration <= 3.0)
-                    {
-                        duration = probedDuration;
-                        bitrateKbps = 300;
-                    }
-                    else
-                    {
-                        switch (longVideo)
-                        {
-                            case LongVideoAction.Trim:
-                                duration = 3.0;
-                                bitrateKbps = 300;
-                                break;
-
-                            case LongVideoAction.Compress10s:
-                                double targetDuration = Math.Min(probedDuration, 10.0);
-                                speedupFactor = targetDuration / 3.0;
-                                duration = 3.0;
-                                bitrateKbps = 300;
-                                break;
-
-                            case LongVideoAction.CompressAdaptive:
-                                duration = Math.Min(probedDuration, 10.0);
-                                bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
-                                break;
-
-                            case LongVideoAction.CompressHeavy:
-                                duration = probedDuration;
-                                bitrateKbps = Math.Clamp((int)(1600.0 / duration), 30, 200);
-                                break;
-                        }
-                    }
-                }
-            }
-
-            int crf = 30;
-            if (duration <= 3.0)
-            {
-                crf = 24;
-            }
-            else if (duration > 15.0)
-            {
-                crf = 36;
-            }
-
-            int maxAttempts = 4;
-            int attempt = 0;
-            bool success = false;
-
-            while (attempt < maxAttempts)
-            {
-                attempt++;
-
-                // Build dynamic filters
-                var filterList = new List<string>
-                {
-                    // Force conversion to transparent pixel format first to preserve transparency during scaling
-                    "format=yuva420p"
-                };
+                var filters = new List<string> { "format=yuva420p" };
 
                 if (removeGifBg == GifBackground.Black)
                 {
-                    // colorkey=color:similarity:blend
-                    filterList.Add("colorkey=black:0.05:0.05");
+                    filters.Add("colorkey=black:0.05:0.05");
                 }
                 else if (removeGifBg == GifBackground.White)
                 {
-                    filterList.Add("colorkey=white:0.05:0.05");
+                    filters.Add("colorkey=white:0.05:0.05");
                 }
 
-                // Scale so that the largest side is exactly 512px, other side is even and <= 512px
-                filterList.Add("scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'");
+                // Preserve original aspect ratio: scale the largest side to 512, keeping the other side even and <= 512
+                filters.Add("scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'");
 
-                if (speedupFactor > 1.01)
+                if (speedup > 1.01)
                 {
-                    filterList.Add($"setpts={(1.0 / speedupFactor).ToString(System.Globalization.CultureInfo.InvariantCulture)}*PTS");
+                    filters.Add($"setpts={(1.0 / speedup).ToString(System.Globalization.CultureInfo.InvariantCulture)}*PTS");
                 }
 
-                filterList.Add("fps=30");
+                filters.Add("fps=30");
 
-                // Apply corners rounding using geq filter to manipulate alpha channel
                 if (corners == CornerRadius.Circle)
                 {
-                    filterList.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
+                    filters.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
                 }
                 else if (corners != CornerRadius.None)
                 {
                     int r = (int)corners;
-                    // Clamp corner radius to at most half of the smaller dimension: min(r, min(W/2, H/2))
-                    // This prevents geometric distortions (e.g. elongated ellipses or overlapping arcs) on wide or tall media.
-                    filterList.Add($"geq=lum='p(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
+                    // Clamp corner radius to min(r, min(W/2, H/2)) to prevent geometric distortions
+                    filters.Add($"geq=lum='p(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
                 }
 
-                string videoFilters = string.Join(",", filterList);
+                return string.Join(",", filters);
+            }
 
-                string arguments;
-                if (isPhoto)
-                {
-                    arguments = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
-                }
-                else
-                {
-                    arguments = $"{inputDecoder}-i \"{effectiveInputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
-                }
+            // Case 1: Photo -> Video Sticker (Standard default parameters: 3s loop, CRF 24, 300 Kbps)
+            if (isPhoto)
+            {
+                _logger.LogInformation("Converting photo {InputPath} to WebM sticker with default parameters (Duration: 3s, CRF: 24, Bitrate: 300K).", inputPath);
+                string photoFilters = BuildFilterGraph(1.0);
+                string photoArgs = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{photoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
 
-                _logger.LogInformation("Processing attempt {Attempt}/{MaxAttempts} with duration={Duration}s, speedup={Speedup}x, bitrate={Bitrate}Kbps, crf={Crf}", 
-                    attempt, maxAttempts, duration, speedupFactor, bitrateKbps, crf);
-
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = _ffmpegPath,
-                    Arguments = arguments,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using (var process = new Process { StartInfo = startInfo })
-                {
-                    var errorBuilder = new System.Text.StringBuilder();
-                    process.ErrorDataReceived += (sender, e) =>
-                    {
-                        if (e.Data != null)
-                        {
-                            errorBuilder.AppendLine(e.Data);
-                        }
-                    };
-
-                    _logger.LogDebug("Running FFmpeg: {FFmpegPath} {Arguments}", _ffmpegPath, arguments);
-
-                    if (!process.Start())
-                    {
-                        throw new Exception("Failed to start FFmpeg process.");
-                    }
-
-                    process.BeginErrorReadLine();
-
-                    await WaitForProcessWithCancellationAsync(process, cancellationToken);
-
-                    if (process.ExitCode != 0)
-                    {
-                        string errorOutput = errorBuilder.ToString();
-                        _logger.LogError("FFmpeg failed with exit code {ExitCode}. Error output: {ErrorOutput}", process.ExitCode, errorOutput);
-                        throw new Exception($"FFmpeg process exited with code {process.ExitCode}. Errors: {errorOutput}");
-                    }
-                }
+                await RunFFmpegCommandAsync(photoArgs, cancellationToken);
 
                 if (File.Exists(outputPath))
                 {
-                    long fileSize = new FileInfo(outputPath).Length;
-                    _logger.LogInformation("Attempt {Attempt} output file size: {FileSize} bytes ({FileSizeKB:F2} KB)", 
-                        attempt, fileSize, fileSize / 1024.0);
-
-                    if (fileSize <= 256 * 1024 || isPhoto)
+                    long size = new FileInfo(outputPath).Length;
+                    _logger.LogInformation("Photo sticker created successfully. Size: {SizeKB:F2} KB", size / 1024.0);
+                    if (size > 256 * 1024)
                     {
-                        success = true;
-                        _logger.LogInformation("Successfully converted to WebM sticker under 256 KB. Size: {FileSizeKB:F2} KB.", fileSize / 1024.0);
-                        break;
-                    }
-                    else
-                    {
-                        _logger.LogWarning("File size {FileSizeKB:F2} KB exceeds the 256 KB limit.", fileSize / 1024.0);
-                        if (attempt == maxAttempts)
-                        {
-                            break;
-                        }
-
-                        if (longVideo == LongVideoAction.CompressAdaptive)
-                        {
-                            if (duration > 3.1)
-                            {
-                                int prevBitrate = bitrateKbps;
-                                duration = Math.Max(3.0, duration - 1.0);
-                                int calculatedBitrate = Math.Clamp((int)(1800.0 / duration), 50, 300);
-                                bitrateKbps = Math.Min(prevBitrate, calculatedBitrate);
-                                _logger.LogInformation("Adaptive mode: trimmed 1s. New duration: {Duration}s, bitrate: {Bitrate} Kbps (capped from {PrevBitrate} Kbps).", duration, bitrateKbps, prevBitrate);
-                            }
-                            else
-                            {
-                                bitrateKbps = Math.Max(30, (int)(bitrateKbps * 0.8));
-                                crf = Math.Min(50, crf + 4);
-                                _logger.LogInformation("Adaptive mode already at minimum duration (3s). Reducing bitrate to {Bitrate} Kbps and increasing CRF to {Crf}.", bitrateKbps, crf);
-                            }
-                        }
-                        else
-                        {
-                            double ratio = 240.0 * 1024.0 / fileSize;
-                            if (ratio >= 0.95) ratio = 0.85; // ensure a significant drop
-                            bitrateKbps = Math.Max(30, (int)(bitrateKbps * ratio));
-                            crf = Math.Min(50, crf + 4);
-                            _logger.LogInformation("Reducing bitrate to {Bitrate} Kbps and increasing CRF to {Crf} for next attempt.", bitrateKbps, crf);
-                        }
+                        _logger.LogWarning("Photo sticker exceeds 256 KB ({SizeKB:F2} KB). Retrying with CRF 28, 200 Kbps.", size / 1024.0);
+                        string fallbackArgs = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{photoFilters}\" -c:v libvpx-vp9 -crf 28 -b:v 200K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
+                        await RunFFmpegCommandAsync(fallbackArgs, cancellationToken);
                     }
                 }
-                else
-                {
-                    _logger.LogWarning("Output file was not created on attempt {Attempt}.", attempt);
-                }
+                return;
             }
 
-            if (!success && !File.Exists(outputPath))
+            // Case 2: Video -> Sticker
+            string inputDecoder = "";
+            var codec = await GetVideoCodecAsync(inputPath, cancellationToken);
+            if (codec == "vp9")
+            {
+                inputDecoder = "-c:v libvpx-vp9 ";
+                _logger.LogInformation("Input uses VP9. Using libvpx-vp9 decoder to preserve alpha transparency.");
+            }
+            else if (codec == "vp8")
+            {
+                inputDecoder = "-c:v libvpx ";
+                _logger.LogInformation("Input uses VP8. Using libvpx decoder to preserve alpha transparency.");
+            }
+
+            double probedDuration = await GetVideoDurationAsync(inputPath, cancellationToken);
+            if (probedDuration <= 0.1) probedDuration = 3.0;
+
+            double speedupFactor = videoSpeed switch
+            {
+                VideoSpeed.Speed1_5x => 1.5,
+                VideoSpeed.Speed2x => 2.0,
+                _ => 1.0
+            };
+
+            double maxAllowedDuration = compressionCategory == VideoCompressionCategory.UpTo10s ? 10.0 : 3.0;
+            double effectiveDuration = probedDuration / speedupFactor;
+            double targetDuration = Math.Min(effectiveDuration, maxAllowedDuration);
+            if (targetDuration < 0.5) targetDuration = 0.5;
+
+            _logger.LogInformation("Processing video sticker: Input={InputPath}, ProbedDuration={ProbedDuration:F2}s, Speed={Speedup}x, EffectiveDuration={EffectiveDuration:F2}s, TargetDuration={TargetDuration:F2}s, MaxLimit={MaxAllowedDuration}s, Mode={Mode}", 
+                inputPath, probedDuration, speedupFactor, effectiveDuration, targetDuration, maxAllowedDuration, compressionMode);
+
+            string videoFilters = BuildFilterGraph(speedupFactor);
+
+            // Execute selected compression algorithm
+            switch (compressionMode)
+            {
+                case VideoCompressionMode.Trim:
+                    await ExecuteTrimCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, targetDuration, cancellationToken);
+                    break;
+
+                case VideoCompressionMode.Adaptive:
+                    await ExecuteAdaptiveCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, targetDuration, cancellationToken);
+                    break;
+
+                case VideoCompressionMode.Heavy:
+                    candidatePath = outputPath + ".candidate.webm";
+                    await ExecuteHeavyCompressionAsync(effectiveInputPath, outputPath, candidatePath, inputDecoder, videoFilters, targetDuration, cancellationToken);
+                    break;
+            }
+
+            if (!File.Exists(outputPath))
             {
                 throw new Exception("FFmpeg failed to produce an output file.");
             }
@@ -488,17 +375,272 @@ public class FFmpegService
         {
             if (tempPngPath != null && File.Exists(tempPngPath))
             {
-                try
-                {
-                    File.Delete(tempPngPath);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to delete temporary PNG file: {TempPngPath}", tempPngPath);
-                }
+                try { File.Delete(tempPngPath); } catch { }
+            }
+            if (candidatePath != null && File.Exists(candidatePath))
+            {
+                try { File.Delete(candidatePath); } catch { }
             }
         }
     }
+
+    #region Compression Algorithms
+
+    /// <summary>
+    /// Mode 1: Trim
+    /// Preserves original visual quality as much as possible, trimming video cleanly to target duration.
+    /// </summary>
+    private async Task ExecuteTrimCompressionAsync(
+        string inputPath, 
+        string outputPath, 
+        string inputDecoder, 
+        string videoFilters, 
+        double duration, 
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("--> Executing Trim compression: Target duration {Duration:F2}s", duration);
+
+        int crf = 24;
+        int bitrateKbps = Math.Clamp((int)(1900.0 / duration), 120, 320);
+
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            string args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
+
+            _logger.LogInformation("[Trim Attempt {Attempt}/3] Starting encode: duration={Duration:F2}s, bitrate={Bitrate}Kbps, crf={Crf}", 
+                attempt, duration, bitrateKbps, crf);
+
+            await RunFFmpegCommandAsync(args, cancellationToken);
+
+            if (File.Exists(outputPath))
+            {
+                long size = new FileInfo(outputPath).Length;
+                _logger.LogInformation("[Trim Attempt {Attempt}/3] Output size: {SizeKB:F2} KB (limit: 256 KB)", attempt, size / 1024.0);
+
+                if (size <= 256 * 1024)
+                {
+                    _logger.LogInformation("[Trim Success] Attempt {Attempt} produced valid sticker ({SizeKB:F2} KB <= 256 KB).", attempt, size / 1024.0);
+                    return;
+                }
+
+                // Adjust for next attempt
+                if (attempt == 1)
+                {
+                    crf = 28;
+                    bitrateKbps = Math.Clamp((int)(bitrateKbps * 0.8), 80, 240);
+                }
+                else if (attempt == 2)
+                {
+                    crf = 32;
+                    bitrateKbps = Math.Clamp((int)(bitrateKbps * 0.75), 60, 180);
+                }
+            }
+        }
+
+        _logger.LogWarning("[Trim Final] Output file slightly exceeds 256 KB. Handing over to Telegram API.");
+    }
+
+    /// <summary>
+    /// Mode 2: Adaptive (Top-Down)
+    /// Searches from highest quality down to lower quality until file fits within 256 KB.
+    /// The first pass that meets <= 256 KB is the highest-quality candidate possible.
+    /// </summary>
+    private async Task ExecuteAdaptiveCompressionAsync(
+        string inputPath, 
+        string outputPath, 
+        string inputDecoder, 
+        string videoFilters, 
+        double duration, 
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("--> Executing Adaptive (top-down) compression: Target duration {Duration:F2}s", duration);
+
+        int crf = 22; // High initial quality
+        int bitrateKbps = Math.Clamp((int)(2000.0 / duration), 140, 320);
+        int maxAttempts = 4;
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            string args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
+
+            _logger.LogInformation("[Adaptive Attempt {Attempt}/{MaxAttempts}] Starting encode: duration={Duration:F2}s, bitrate={Bitrate}Kbps, crf={Crf}", 
+                attempt, maxAttempts, duration, bitrateKbps, crf);
+
+            await RunFFmpegCommandAsync(args, cancellationToken);
+
+            if (File.Exists(outputPath))
+            {
+                long size = new FileInfo(outputPath).Length;
+                _logger.LogInformation("[Adaptive Attempt {Attempt}/{MaxAttempts}] Output size: {SizeKB:F2} KB (limit: 256 KB)", attempt, maxAttempts, size / 1024.0);
+
+                if (size <= 256 * 1024)
+                {
+                    _logger.LogInformation("[Adaptive Success] Top-down candidate accepted on attempt {Attempt}/{MaxAttempts} ({SizeKB:F2} KB <= 256 KB, crf={Crf}, bitrate={Bitrate}Kbps).", 
+                        attempt, maxAttempts, size / 1024.0, crf, bitrateKbps);
+                    return;
+                }
+
+                // File exceeds 256 KB: calculate dynamic step-down ratio to target ~235 KB
+                double ratio = (235.0 * 1024.0) / size;
+                if (ratio >= 0.95) ratio = 0.85; // ensure meaningful reduction
+                bitrateKbps = Math.Max(40, (int)(bitrateKbps * ratio));
+                crf = Math.Min(48, crf + 4);
+
+                _logger.LogInformation("[Adaptive Step-Down] Adjusting parameters for attempt {NextAttempt}: new bitrate={Bitrate}Kbps, new crf={Crf}", 
+                    attempt + 1, bitrateKbps, crf);
+            }
+        }
+
+        _logger.LogWarning("[Adaptive Final] Completed {MaxAttempts} attempts. Sending best output file.", maxAttempts);
+    }
+
+    /// <summary>
+    /// Mode 3: Heavy (Bottom-Up)
+    /// Starts from safe conservative parameters (guaranteeing <= 256 KB fit),
+    /// then tests higher quality passes. If a higher quality pass exceeds 256 KB,
+    /// falls back to the previous successful candidate.
+    /// </summary>
+    private async Task ExecuteHeavyCompressionAsync(
+        string inputPath, 
+        string outputPath, 
+        string candidatePath, 
+        string inputDecoder, 
+        string videoFilters, 
+        double duration, 
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("--> Executing Heavy (bottom-up) compression: Target duration {Duration:F2}s", duration);
+
+        // Pass 1: Baseline conservative parameters guaranteed to fit under 256 KB
+        int crf = 38;
+        int bitrateKbps = Math.Clamp((int)(1100.0 / duration), 35, 140);
+        long bestSize = 0;
+
+        string pass1Args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
+
+        _logger.LogInformation("[Heavy Attempt 1/3 (Baseline)] Starting encode: duration={Duration:F2}s, bitrate={Bitrate}Kbps, crf={Crf}", 
+            duration, bitrateKbps, crf);
+
+        await RunFFmpegCommandAsync(pass1Args, cancellationToken);
+
+        if (!File.Exists(candidatePath))
+        {
+            throw new Exception("FFmpeg Heavy mode failed to produce candidate file on baseline pass.");
+        }
+
+        long pass1Size = new FileInfo(candidatePath).Length;
+        _logger.LogInformation("[Heavy Attempt 1/3 (Baseline)] Output size: {SizeKB:F2} KB", pass1Size / 1024.0);
+
+        if (pass1Size <= 256 * 1024)
+        {
+            File.Copy(candidatePath, outputPath, overwrite: true);
+            bestSize = pass1Size;
+            _logger.LogInformation("[Heavy Promoted] Baseline pass accepted as candidate ({SizeKB:F2} KB <= 256 KB). Attempting quality upgrade (bottom-up)...", bestSize / 1024.0);
+
+            // Pass 2: Boost quality by ~35% bitrate and lower CRF by 5
+            int pass2Bitrate = (int)(bitrateKbps * 1.35);
+            int pass2Crf = Math.Max(22, crf - 5);
+
+            string pass2Args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {pass2Crf} -b:v {pass2Bitrate}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
+
+            _logger.LogInformation("[Heavy Attempt 2/3 (Upgrade 1)] Starting encode: bitrate={Bitrate}Kbps, crf={Crf}", pass2Bitrate, pass2Crf);
+            await RunFFmpegCommandAsync(pass2Args, cancellationToken);
+
+            if (File.Exists(candidatePath))
+            {
+                long pass2Size = new FileInfo(candidatePath).Length;
+                _logger.LogInformation("[Heavy Attempt 2/3 (Upgrade 1)] Output size: {SizeKB:F2} KB", pass2Size / 1024.0);
+
+                if (pass2Size <= 256 * 1024)
+                {
+                    File.Copy(candidatePath, outputPath, overwrite: true);
+                    bestSize = pass2Size;
+                    _logger.LogInformation("[Heavy Promoted] Upgrade 1 accepted ({SizeKB:F2} KB <= 256 KB). Attempting Upgrade 2...", bestSize / 1024.0);
+
+                    // Pass 3: Final fine-tuning upgrade
+                    int pass3Bitrate = (int)(pass2Bitrate * 1.25);
+                    int pass3Crf = Math.Max(20, pass2Crf - 4);
+
+                    string pass3Args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {pass3Crf} -b:v {pass3Bitrate}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
+
+                    _logger.LogInformation("[Heavy Attempt 3/3 (Upgrade 2)] Starting encode: bitrate={Bitrate}Kbps, crf={Crf}", pass3Bitrate, pass3Crf);
+                    await RunFFmpegCommandAsync(pass3Args, cancellationToken);
+
+                    if (File.Exists(candidatePath))
+                    {
+                        long pass3Size = new FileInfo(candidatePath).Length;
+                        _logger.LogInformation("[Heavy Attempt 3/3 (Upgrade 2)] Output size: {SizeKB:F2} KB", pass3Size / 1024.0);
+
+                        if (pass3Size <= 256 * 1024)
+                        {
+                            File.Copy(candidatePath, outputPath, overwrite: true);
+                            bestSize = pass3Size;
+                            _logger.LogInformation("[Heavy Success] Upgrade 2 accepted ({SizeKB:F2} KB <= 256 KB). Max possible quality achieved.", bestSize / 1024.0);
+                        }
+                        else
+                        {
+                            _logger.LogInformation("[Heavy Reverted] Upgrade 2 exceeded 256 KB ({SizeKB:F2} KB). Retaining best candidate from Upgrade 1 ({BestSizeKB:F2} KB).", 
+                                pass3Size / 1024.0, bestSize / 1024.0);
+                        }
+                    }
+                }
+                else
+                {
+                    _logger.LogInformation("[Heavy Reverted] Upgrade 1 exceeded 256 KB ({SizeKB:F2} KB). Retaining safe baseline candidate ({BestSizeKB:F2} KB).", 
+                        pass2Size / 1024.0, bestSize / 1024.0);
+                }
+            }
+        }
+        else
+        {
+            // Edge case: baseline exceeded 256 KB -> perform emergency fallback pass
+            _logger.LogWarning("[Heavy Emergency] Baseline pass exceeded 256 KB ({SizeKB:F2} KB). Running emergency minimum-bitrate encode.", pass1Size / 1024.0);
+            string emergencyArgs = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf 48 -b:v 35K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
+            await RunFFmpegCommandAsync(emergencyArgs, cancellationToken);
+        }
+    }
+
+    private async Task RunFFmpegCommandAsync(string arguments, CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            Arguments = arguments,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        using var process = new Process { StartInfo = startInfo };
+        var errorBuilder = new System.Text.StringBuilder();
+        process.ErrorDataReceived += (sender, e) =>
+        {
+            if (e.Data != null)
+            {
+                errorBuilder.AppendLine(e.Data);
+            }
+        };
+
+        _logger.LogDebug("Running FFmpeg: {FFmpegPath} {Arguments}", _ffmpegPath, arguments);
+
+        if (!process.Start())
+        {
+            throw new Exception("Failed to start FFmpeg process.");
+        }
+
+        process.BeginErrorReadLine();
+        await WaitForProcessWithCancellationAsync(process, cancellationToken);
+
+        if (process.ExitCode != 0)
+        {
+            string errorOutput = errorBuilder.ToString();
+            _logger.LogError("FFmpeg failed with exit code {ExitCode}. Error output: {ErrorOutput}", process.ExitCode, errorOutput);
+            throw new Exception($"FFmpeg process exited with code {process.ExitCode}. Errors: {errorOutput}");
+        }
+    }
+
+    #endregion
 
     public async Task ConvertToPngAsync(string inputPath, string outputPath, CancellationToken cancellationToken)
     {

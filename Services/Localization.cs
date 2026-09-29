@@ -5,8 +5,8 @@ public static class Localization
     private static readonly Dictionary<string, Dictionary<BotLanguage, string>> _strings = new()
     {
         { "Welcome", new() {
-            { BotLanguage.UA, "🎬 *Telegram Media Encoder Bot*\n\nЯ можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF!\n\n👉 *Як користуватись:*\n1. Надішліть мені будь-яке фото, відео або GIF анімацію.\n2. Я завантажу її, оптимізую розмір (до 512px) та заокруглю кути (якщо налаштовано).\n3. Поверну результат як готовий відеостікер!\n\n⚙️ *Налаштування:*\nВикористовуйте команду /settings для зміни мови, обробки довгих відео, заокруглення кутів та інших опцій." },
-            { BotLanguage.ENG, "🎬 *Telegram Media Encoder Bot*\n\nI can help you create video stickers (`.webm`) from photos, videos, or GIFs!\n\n👉 *How to use:*\n1. Send me any photo, video, or GIF animation.\n2. I will download it, optimize the dimensions (to 512px), and round corners (if configured).\n3. I'll return the result as a video sticker!\n\n⚙️ *Settings:*\nUse the /settings command to change language, long video behavior, corner rounding, and other options." }
+            { BotLanguage.UA, "🎬 *Telegram Media Encoder Bot*\n\nЯ можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF!\n\n👉 *Як користуватись:*\n1. Надішліть мені будь-яке фото, відео або GIF анімацію.\n2. Я завантажу її, оптимізую розмір (до 512px) та заокруглю кути (якщо налаштовано).\n3. Поверну результат як готовий відеостікер!\n\n⚙️ *Налаштування:*\nВикористовуйте команду /settings для зміни мови, налаштувань стиснення відео, заокруглення кутів та інших опцій." },
+            { BotLanguage.ENG, "🎬 *Telegram Media Encoder Bot*\n\nI can help you create video stickers (`.webm`) from photos, videos, or GIFs!\n\n👉 *How to use:*\n1. Send me any photo, video, or GIF animation.\n2. I will download it, optimize the dimensions (to 512px), and round corners (if configured).\n3. I'll return the result as a video sticker!\n\n⚙️ *Settings:*\nUse the /settings command to change language, video compression, corner rounding, and other options." }
         }},
         { "FallbackPrompt", new() {
             { BotLanguage.UA, "👋 Надішліть мені фото, відео, GIF або стікер, і я реформатую його у відеостікер WebM! Ви також можете змінити налаштування за допомогою /settings." },
@@ -41,25 +41,22 @@ public static class Localization
             { BotLanguage.ENG, "❌ An error occurred while processing media:\n{0}" }
         }},
         { "SettingsTitle", new() {
-            { BotLanguage.UA, "⚙️ *Налаштування створення стікерів*\n\n• *Мова (Language):* {0}\n• *Довге відео:* {1}\n• *Заокруглення кутів:* {2}\n• *Реформатування стікерів:* {3}\n• *Видалення фону:* {4}\n\nВиберіть опцію нижче для зміни:" },
-            { BotLanguage.ENG, "⚙️ *Sticker Creation Settings*\n\n• *Language:* {0}\n• *Long video:* {1}\n• *Corner rounding:* {2}\n• *Sticker reformatting:* {3}\n• *Background removal:* {4}\n\nSelect an option below to change:" }
+            { BotLanguage.UA, "⚙️ *Налаштування створення стікерів*\n\n• *Мова (Language):* {0}\n• *Стиснення:* {1}\n• *Заокруглення кутів:* {2}\n• *Реформатування стікерів:* {3}\n• *Видалення фону:* {4}\n\nВиберіть опцію нижче для зміни:" },
+            { BotLanguage.ENG, "⚙️ *Sticker Creation Settings*\n\n• *Language:* {0}\n• *Compression:* {1}\n• *Corner rounding:* {2}\n• *Sticker reformatting:* {3}\n• *Background removal:* {4}\n\nSelect an option below to change:" }
         }},
         // Options strings
         { "LangUA", new() { { BotLanguage.UA, "Українська 🇺🇦" }, { BotLanguage.ENG, "Ukrainian 🇺🇦" } }},
         { "LangENG", new() { { BotLanguage.UA, "Англійська 🇬🇧" }, { BotLanguage.ENG, "English 🇬🇧" } }},
-        { "LongVideoTrim", new() { { BotLanguage.UA, "Обрізати до 3с" }, { BotLanguage.ENG, "Trim to 3s" } }},
-        { "LongVideoCompress10s", new() { { BotLanguage.UA, "10s стікер (прискорити+обрізати)" }, { BotLanguage.ENG, "10s sticker (speedup+trim)" } }},
-        { "LongVideoCompressAdaptive", new() { { BotLanguage.UA, "Адаптивно (якість >= 150 Kbps)" }, { BotLanguage.ENG, "Adaptive (quality >= 150 Kbps)" } }},
-        { "LongVideoCompressHeavy", new() { { BotLanguage.UA, "Сильне стиснення (до 30с, min 50 Kbps)" }, { BotLanguage.ENG, "Heavy compress (up to 30s, min 50 Kbps)" } }},
         { "CornersNone", new() { { BotLanguage.UA, "Ні (гострі кути)" }, { BotLanguage.ENG, "None (sharp corners)" } }},
         { "CornersSmall", new() { { BotLanguage.UA, "Мале (20px)" }, { BotLanguage.ENG, "Small (20px)" } }},
         { "CornersMedium", new() { { BotLanguage.UA, "Середнє (40px)" }, { BotLanguage.ENG, "Medium (40px)" } }},
         { "CornersLarge", new() { { BotLanguage.UA, "Велике (80px)" }, { BotLanguage.ENG, "Large (80px)" } }},
-        { "CornersCircle", new() { { BotLanguage.UA, "Кругле (Еліпс)" }, { BotLanguage.ENG, "Circle (Ellipse)" } }},
+        { "CornersCircle", new() { { BotLanguage.UA, "Коло (Еліпс)" }, { BotLanguage.ENG, "Circle (Ellipse)" } }},
         { "ReformatEnabled", new() { { BotLanguage.UA, "Увімкнено" }, { BotLanguage.ENG, "Enabled" } }},
         { "ReformatDisabled", new() { { BotLanguage.UA, "Вимкнено" }, { BotLanguage.ENG, "Disabled" } }},
+        
         // Buttons
-        { "BtnLongVideo", new() { { BotLanguage.UA, "⏱️ Довге відео" }, { BotLanguage.ENG, "⏱️ Long video" } }},
+        { "BtnCompression", new() { { BotLanguage.UA, "🎬 Стиснення" }, { BotLanguage.ENG, "🎬 Compression" } }},
         { "BtnCorners", new() { { BotLanguage.UA, "📐 Заокруглення" }, { BotLanguage.ENG, "📐 Rounding" } }},
         { "BtnReformat", new() { { BotLanguage.UA, "🩹 Реформатування" }, { BotLanguage.ENG, "🩹 Reformatting" } }},
         { "BtnLanguage", new() { { BotLanguage.UA, "🌐 Мова / Language" }, { BotLanguage.ENG, "🌐 Language / Мова" } }},
@@ -67,15 +64,18 @@ public static class Localization
         { "ResetSuccessAlert", new() { { BotLanguage.UA, "✅ Налаштування скинуто до стандартних!" }, { BotLanguage.ENG, "✅ Settings have been reset to defaults!" } }},
         { "BtnClose", new() { { BotLanguage.UA, "❌ Закрити" }, { BotLanguage.ENG, "❌ Close" } }},
         { "BtnBack", new() { { BotLanguage.UA, "🔙 Назад" }, { BotLanguage.ENG, "🔙 Back" } }},
-        // Submenu: Long video
-        { "SubLongVideoTitle", new() {
-            { BotLanguage.UA, "⏱️ *Дія для довгих відео (> 3с)*\n\nВиберіть режим стиснення для довгих відео:\n\n• *Обрізати:* обрізає відео до перших 3 секунд.\n• *10s стікер:* прискорює та обрізає відео, щоб вмістити його в 10 секунд.\n• *Адаптивно:* обрізає кінець відео рівно настільки, щоб якість була не менше 150 Kbps.\n• *Сильне стиснення:* стискає відео будь-якої довжини (до 30с) навіть за падіння бітрейту до 50 Kbps." },
-            { BotLanguage.ENG, "⏱️ *Action for long videos (> 3s)*\n\nSelect compression mode for long videos:\n\n• *Trim:* trims the video to the first 3 seconds.\n• *10s sticker:* speeds up and trims video to fit exactly within 10 seconds.\n• *Adaptive:* trims frames off the end just enough to maintain quality of at least 150 Kbps.\n• *Heavy:* compresses full duration (up to 30s) down to 50 Kbps." }
+
+        // Submenu: Compression
+        { "SubCompressionTitle", new() {
+            { BotLanguage.UA, "🎬 *Налаштування стиснення відео*\n\nВиберіть категорію тривалості, режим та швидкість для створення відеостікера:\n\n• *До 3 секунд / До 10 секунд:* максимальна тривалість відео.\n• *Адаптивний (Adaptive):* баланс якості та ліміту 256 КБ (підбір від високої якості до прийнятної).\n• *Обрізання (Trim):* збереження вихідної якості та обрізання до вибраного ліміту.\n• *Сильне стиснення (Heavy):* гарантоване вміщення у 256 КБ з максимізацією якості.\n• *Швидкість:* прискорення відео перед стисненням.\n\n📌 *Встановлено:* {0}" },
+            { BotLanguage.ENG, "🎬 *Video Compression Settings*\n\nChoose duration category, compression mode, and speed for creating video stickers:\n\n• *Up to 3s / Up to 10s:* maximum video duration.\n• *Adaptive:* balances quality and 256 KB limit (steps from high quality down to acceptable).\n• *Trim:* preserves original quality and trims to chosen duration limit.\n• *Heavy compress:* ensures file fits in 256 KB while maximizing quality.\n• *Speed:* speeds up video before compression.\n\n📌 *Configured:* {0}" }
         }},
-        { "BtnOptTrim", new() { { BotLanguage.UA, "✂️ Обрізати до 3с" }, { BotLanguage.ENG, "✂️ Trim to 3s" } }},
-        { "BtnOptCompress10s", new() { { BotLanguage.UA, "⚡ 10s стікер" }, { BotLanguage.ENG, "⚡ 10s sticker" } }},
-        { "BtnOptCompressAdaptive", new() { { BotLanguage.UA, "🧠 Адаптивно" }, { BotLanguage.ENG, "🧠 Adaptive" } }},
-        { "BtnOptCompressHeavy", new() { { BotLanguage.UA, "📦 Сильне стиснення" }, { BotLanguage.ENG, "📦 Heavy compress" } }},
+        { "BtnCmpUpTo3s", new() { { BotLanguage.UA, "⏱ До 3 секунд" }, { BotLanguage.ENG, "⏱ Up to 3s" } }},
+        { "BtnCmpUpTo10s", new() { { BotLanguage.UA, "⏱ До 10 секунд" }, { BotLanguage.ENG, "⏱ Up to 10s" } }},
+        { "BtnCmpModeAdaptive", new() { { BotLanguage.UA, "🧠 Адаптивний" }, { BotLanguage.ENG, "🧠 Adaptive" } }},
+        { "BtnCmpModeTrim", new() { { BotLanguage.UA, "✂️ Обрізання" }, { BotLanguage.ENG, "✂️ Trim" } }},
+        { "BtnCmpModeHeavy", new() { { BotLanguage.UA, "📦 Сильне стиснення" }, { BotLanguage.ENG, "📦 Heavy compress" } }},
+
         // Submenu: Corners
         { "SubCornersTitle", new() {
             { BotLanguage.UA, "📐 *Заокруглення кутів відеостікера*\n\nВиберіть бажаний радіус заокруглення кутів для стікера:" },
@@ -86,6 +86,7 @@ public static class Localization
         { "BtnOptMedium", new() { { BotLanguage.UA, "◽ Середнє" }, { BotLanguage.ENG, "◽ Medium" } }},
         { "BtnOptLarge", new() { { BotLanguage.UA, "◻️ Велике" }, { BotLanguage.ENG, "◻️ Large" } }},
         { "BtnOptCircle", new() { { BotLanguage.UA, "⚫ Коло (Еліпс)" }, { BotLanguage.ENG, "⚫ Circle (Ellipse)" } }},
+
         // Submenu: Reformat
         { "SubReformatTitle", new() {
             { BotLanguage.UA, "🩹 *Реформатування стікерів (ON/OFF)*\n\nВиберіть чи має бот обробляти та конвертувати надіслані йому готові стікери (WebP/WebM) за вашими поточними налаштуваннями:" },
@@ -93,11 +94,13 @@ public static class Localization
         }},
         { "BtnOptEnabled", new() { { BotLanguage.UA, "🟢 Увімкнено" }, { BotLanguage.ENG, "🟢 Enabled" } }},
         { "BtnOptDisabled", new() { { BotLanguage.UA, "🔴 Вимкнено" }, { BotLanguage.ENG, "🔴 Disabled" } }},
+
         // Submenu: Language
         { "SubLangTitle", new() {
             { BotLanguage.UA, "🌐 *Вибір мови бота / Language selection*\n\nВиберіть мову спілкування з ботом:" },
             { BotLanguage.ENG, "🌐 *Choose Bot Language / Вибір мови*\n\nSelect the communication language for the bot:" }
         }},
+
         // Background removal
         { "BtnRemoveBg", new() { { BotLanguage.UA, "🧼 Видалення фону" }, { BotLanguage.ENG, "🧼 Remove Background" } }},
         { "SubRemoveBgTitle", new() {
@@ -123,14 +126,14 @@ public static class Localization
 
     public static string Format(string key, BotLanguage lang, params object[] args)
     {
-        var raw = Get(key, lang);
+        var template = Get(key, lang);
         try
         {
-            return string.Format(raw, args);
+            return string.Format(template, args);
         }
         catch
         {
-            return raw;
+            return template;
         }
     }
 }

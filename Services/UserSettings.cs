@@ -1,11 +1,23 @@
 namespace TelegramHandlerBot.Services;
 
-public enum LongVideoAction
+public enum VideoCompressionCategory
 {
+    UpTo3s = 3,
+    UpTo10s = 10
+}
+
+public enum VideoCompressionMode
+{
+    Adaptive,
     Trim,
-    Compress10s,
-    CompressAdaptive,
-    CompressHeavy
+    Heavy
+}
+
+public enum VideoSpeed
+{
+    Speed1x = 1,
+    Speed1_5x = 2,
+    Speed2x = 3
 }
 
 public enum CornerRadius
@@ -33,7 +45,9 @@ public enum GifBackground
 public class UserSettings
 {
     public long UserId { get; set; }
-    public LongVideoAction LongVideo { get; set; } = LongVideoAction.Compress10s;
+    public VideoCompressionCategory CompressionCategory { get; set; } = VideoCompressionCategory.UpTo3s;
+    public VideoCompressionMode CompressionMode { get; set; } = VideoCompressionMode.Adaptive;
+    public VideoSpeed Speed { get; set; } = VideoSpeed.Speed1x;
     public CornerRadius Corners { get; set; } = CornerRadius.None;
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;
