@@ -163,7 +163,7 @@ public class FFmpegService
             var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
             await WaitForProcessWithCancellationAsync(process, cancellationToken);
 
-            if (process.ExitCode == 0)
+            if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
             {
                 return output.Trim().ToLower();
             }
@@ -174,18 +174,18 @@ public class FFmpegService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to probe video codec of {InputPath} using ffprobe.", inputPath);
+            _logger.LogWarning(ex, "Failed to probe codec of {InputPath} using ffprobe.", inputPath);
         }
 
-        return string.Empty;
+        return "";
     }
 
     public async Task ConvertToWebmStickerAsync(
         string inputPath, 
         string outputPath, 
         bool isPhoto, 
-        LongVideoAction longVideo,
-        CornerRadius corners,
+        LongVideoAction longVideo, 
+        CornerRadius corners, 
         GifBackground removeGifBg,
         CancellationToken cancellationToken)
     {
@@ -266,37 +266,30 @@ public class FFmpegService
                             case LongVideoAction.Trim:
                                 duration = 3.0;
                                 bitrateKbps = 300;
-                                _logger.LogInformation("Trimming long video ({ProbedDuration}s) to 3s.", probedDuration);
                                 break;
 
                             case LongVideoAction.Compress10s:
-                                speedupFactor = probedDuration > 10.0 ? Math.Min(1.5, probedDuration / 10.0) : 1.0;
-                                duration = Math.Min(10.0, probedDuration / speedupFactor);
-                                bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
-                                _logger.LogInformation("Compress10s: long video ({ProbedDuration}s) -> speedup {SpeedupFactor}x, target duration {Duration}s, bitrate {BitrateKbps} Kbps.", 
-                                    probedDuration, speedupFactor, duration, bitrateKbps);
+                                double targetDuration = Math.Min(probedDuration, 10.0);
+                                speedupFactor = targetDuration / 3.0;
+                                duration = 3.0;
+                                bitrateKbps = 300;
                                 break;
 
                             case LongVideoAction.CompressAdaptive:
-                                double targetD = Math.Min(probedDuration, 12.0);
-                                duration = targetD;
+                                duration = Math.Min(probedDuration, 10.0);
                                 bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
-                                _logger.LogInformation("CompressAdaptive: long video ({ProbedDuration}s) -> target duration {Duration}s, bitrate {BitrateKbps} Kbps.", 
-                                    probedDuration, duration, bitrateKbps);
                                 break;
 
                             case LongVideoAction.CompressHeavy:
-                                duration = Math.Min(30.0, probedDuration);
-                                bitrateKbps = Math.Clamp((int)(1800.0 / duration), 50, 300);
-                                _logger.LogInformation("CompressHeavy: long video ({ProbedDuration}s) -> target duration {Duration}s, bitrate {BitrateKbps} Kbps.", 
-                                    probedDuration, duration, bitrateKbps);
+                                duration = probedDuration;
+                                bitrateKbps = Math.Clamp((int)(1600.0 / duration), 30, 200);
                                 break;
                         }
                     }
                 }
             }
 
-            int crf = 32;
+            int crf = 30;
             if (duration <= 3.0)
             {
                 crf = 24;
@@ -349,7 +342,9 @@ public class FFmpegService
                 else if (corners != CornerRadius.None)
                 {
                     int r = (int)corners;
-                    filterList.Add($"geq=lum='p(X,Y)':a='if(gt(abs(W/2-X),W/2-{r})*gt(abs(H/2-Y),H/2-{r}),if(lte(hypot({r}-(W/2-abs(W/2-X)),{r}-(H/2-abs(H/2-Y))),{r}),alpha(X,Y),0),alpha(X,Y))'");
+                    // Clamp corner radius to at most half of the smaller dimension: min(r, min(W/2, H/2))
+                    // This prevents geometric distortions (e.g. elongated ellipses or overlapping arcs) on wide or tall media.
+                    filterList.Add($"geq=lum='p(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
                 }
 
                 string videoFilters = string.Join(",", filterList);
@@ -450,36 +445,32 @@ public class FFmpegService
                             if (ratio >= 0.95) ratio = 0.85; // ensure a significant drop
                             bitrateKbps = Math.Max(30, (int)(bitrateKbps * ratio));
                             crf = Math.Min(50, crf + 4);
-                            _logger.LogInformation("Reducing bitrate to {Bitrate} Kbps and increasing CRF to {Crf}.", bitrateKbps, crf);
+                            _logger.LogInformation("Reducing bitrate to {Bitrate} Kbps and increasing CRF to {Crf} for next attempt.", bitrateKbps, crf);
                         }
                     }
                 }
                 else
                 {
-                    throw new Exception("FFmpeg completed but output file was not found.");
+                    _logger.LogWarning("Output file was not created on attempt {Attempt}.", attempt);
                 }
             }
 
-            if (!success)
+            if (!success && !File.Exists(outputPath))
             {
-                _logger.LogWarning("Failed to compress video below 256 KB after {MaxAttempts} attempts. Sending final file anyway.", maxAttempts);
+                throw new Exception("FFmpeg failed to produce an output file.");
             }
-
-            _logger.LogInformation("Successfully converted {InputPath} to WebM sticker.", inputPath);
         }
         finally
         {
-            // Clean up temporary PNG if it was created
-            if (!string.IsNullOrEmpty(tempPngPath) && File.Exists(tempPngPath))
+            if (tempPngPath != null && File.Exists(tempPngPath))
             {
                 try
                 {
                     File.Delete(tempPngPath);
-                    _logger.LogDebug("Deleted temporary pre-converted PNG: {Path}", tempPngPath);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to delete temporary PNG: {Path}", tempPngPath);
+                    _logger.LogWarning(ex, "Failed to delete temporary PNG file: {TempPngPath}", tempPngPath);
                 }
             }
         }
@@ -490,7 +481,7 @@ public class FFmpegService
         var startInfo = new ProcessStartInfo
         {
             FileName = _ffmpegPath,
-            Arguments = $"-i \"{inputPath}\" -pix_fmt rgba -y \"{outputPath}\"",
+            Arguments = $"-i \"{inputPath}\" -y \"{outputPath}\"",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -500,9 +491,10 @@ public class FFmpegService
         using var process = new Process { StartInfo = startInfo };
         process.Start();
         await WaitForProcessWithCancellationAsync(process, cancellationToken);
-        if (process.ExitCode != 0)
+
+        if (process.ExitCode != 0 || !File.Exists(outputPath))
         {
-            throw new Exception($"FFmpeg failed to convert WebP to PNG with exit code {process.ExitCode}");
+            throw new Exception($"FFmpeg failed to convert static sticker to PNG. Exit code: {process.ExitCode}");
         }
     }
 }
