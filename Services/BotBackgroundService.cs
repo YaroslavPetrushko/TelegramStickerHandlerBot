@@ -63,6 +63,7 @@ public class BotBackgroundService : BackgroundService
             {
                 await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
                 CleanupTempFolder(onlyOlderThan: TimeSpan.FromHours(1));
+                _updateHandler.CleanupIdleQueues();
             }
         }
         catch (OperationCanceledException)
@@ -108,21 +109,20 @@ public class BotBackgroundService : BackgroundService
                     File.Delete(file);
                     deletedCount++;
                 }
-                catch (Exception fileEx)
+                catch (Exception ex)
                 {
-                    _logger.LogWarning(fileEx, "Failed to delete temp file: {Path}", file);
+                    _logger.LogWarning(ex, "Failed to delete temp file {FilePath}", file);
                 }
             }
 
             if (deletedCount > 0)
             {
-                string mode = onlyOlderThan.HasValue ? $"older than {onlyOlderThan.Value.TotalMinutes:0}m" : "all legacy";
-                _logger.LogInformation("Cleaned up {Count} files ({Mode}) from temp folder: {Path}", deletedCount, mode, tempDir);
+                _logger.LogInformation("Temp folder cleaned up: deleted {Count} old files.", deletedCount);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to clean up temp folder.");
+            _logger.LogWarning(ex, "Failed to cleanup temp folder.");
         }
     }
 }

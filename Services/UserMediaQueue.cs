@@ -14,15 +14,17 @@ public class QueueItem
 public class UserMediaQueue
 {
     private readonly Func<QueueItem, CancellationToken, Task> _processor;
+    private readonly Action? _onIdle;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
     private readonly object _lock = new();
     private readonly Queue<QueueItem> _whitelistQueue = new();
     private QueueItem? _pendingItem;
     private CancellationTokenSource? _activeCts;
 
-    public UserMediaQueue(Func<QueueItem, CancellationToken, Task> processor)
+    public UserMediaQueue(Func<QueueItem, CancellationToken, Task> processor, Action? onIdle = null)
     {
         _processor = processor;
+        _onIdle = onIdle;
     }
 
     public bool IsActive
@@ -152,6 +154,14 @@ public class UserMediaQueue
                         _activeCts = null;
                     }
                 }
+            }
+        }
+
+        lock (_lock)
+        {
+            if (!IsActive)
+            {
+                _onIdle?.Invoke();
             }
         }
     }
