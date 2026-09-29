@@ -80,6 +80,30 @@ public class FFmpegService
 
     private string GetFfprobePath() => _ffprobePath;
 
+    private async Task WaitForProcessWithCancellationAsync(Process process, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    _logger.LogInformation("Killing FFmpeg/FFprobe process (PID {ProcessId}) due to cancellation.", process.Id);
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to kill process on cancellation.");
+            }
+            throw;
+        }
+    }
+
     public async Task<double> GetVideoDurationAsync(string inputPath, CancellationToken cancellationToken)
     {
         var ffprobePath = GetFfprobePath();
@@ -99,12 +123,16 @@ public class FFmpegService
             using var process = new Process { StartInfo = startInfo };
             process.Start();
             var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
+            await WaitForProcessWithCancellationAsync(process, cancellationToken);
 
             if (process.ExitCode == 0 && double.TryParse(output.Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double duration))
             {
                 return duration;
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -133,12 +161,16 @@ public class FFmpegService
             using var process = new Process { StartInfo = startInfo };
             process.Start();
             var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
+            await WaitForProcessWithCancellationAsync(process, cancellationToken);
 
             if (process.ExitCode == 0)
             {
                 return output.Trim().ToLower();
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -185,7 +217,7 @@ public class FFmpegService
                 using (var pngProcess = new Process { StartInfo = pngStartInfo })
                 {
                     pngProcess.Start();
-                    await pngProcess.WaitForExitAsync(cancellationToken);
+                    await WaitForProcessWithCancellationAsync(pngProcess, cancellationToken);
                     if (pngProcess.ExitCode == 0 && File.Exists(tempPngPath))
                     {
                         effectiveInputPath = tempPngPath;
@@ -365,7 +397,7 @@ public class FFmpegService
 
                     process.BeginErrorReadLine();
 
-                    await process.WaitForExitAsync(cancellationToken);
+                    await WaitForProcessWithCancellationAsync(process, cancellationToken);
 
                     if (process.ExitCode != 0)
                     {
@@ -467,7 +499,7 @@ public class FFmpegService
 
         using var process = new Process { StartInfo = startInfo };
         process.Start();
-        await process.WaitForExitAsync(cancellationToken);
+        await WaitForProcessWithCancellationAsync(process, cancellationToken);
         if (process.ExitCode != 0)
         {
             throw new Exception($"FFmpeg failed to convert WebP to PNG with exit code {process.ExitCode}");
