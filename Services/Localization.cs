@@ -29,8 +29,8 @@ public static class Localization
             { BotLanguage.ENG, "⚠️ You already have media processing. Please wait for the current queue to finish." }
         }},
         { "ErrorFileTooLarge", new() {
-            { BotLanguage.UA, "⚠️ Файл занадто великий. Максимальний дозволений розмір файлу — 25 МБ." },
-            { BotLanguage.ENG, "⚠️ File is too large. The maximum allowed file size is 25 MB." }
+            { BotLanguage.UA, "⚠️ Файл занадто великий. Максимальний дозволений розмір файлу — 20 МБ." },
+            { BotLanguage.ENG, "⚠️ File is too large. The maximum allowed file size is 20 MB." }
         }},
         { "ErrorDownloadPath", new() {
             { BotLanguage.UA, "Не вдалося отримати шлях до файлу від Telegram." },

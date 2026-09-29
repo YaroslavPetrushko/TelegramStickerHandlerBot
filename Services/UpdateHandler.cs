@@ -158,7 +158,7 @@ public class UpdateHandler
                 );
                 return;
             }
-            if (text.StartsWith("/status"))
+            if (text.StartsWith("/status") || (text.StartsWith("/health")) || (text.StartsWith("/check")))
             {
                 if (!isAdmin) return;
 
@@ -397,8 +397,8 @@ public class UpdateHandler
             return;
         }
 
-        // Check file size limit (25 MB)
-        if (fileSize.HasValue && fileSize.Value > 25 * 1024 * 1024)
+        // Check file size limit (20 MB)
+        if (fileSize.HasValue && fileSize.Value > 20 * 1024 * 1024)
         {
             await _bot.SendMessage(
                 chatId: chatId,
