@@ -42,6 +42,15 @@ public enum GifBackground
     White
 }
 
+public enum VideoEffect
+{
+    None = 0,
+    Crossfade = 1,
+    Boomerang = 2,
+    Reverse = 3,
+    FreezeFrame = 4
+}
+
 public class UserSettings
 {
     public long UserId { get; set; }
@@ -52,5 +61,6 @@ public class UserSettings
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
+    public VideoEffect Effect { get; set; } = VideoEffect.None;
     public bool IsWhitelisted { get; set; } = false;
 }

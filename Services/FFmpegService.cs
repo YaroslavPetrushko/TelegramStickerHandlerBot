@@ -213,6 +213,7 @@ public class FFmpegService
         VideoSpeed videoSpeed, 
         CornerRadius corners, 
         GifBackground removeGifBg,
+        VideoEffect effect,
         CancellationToken cancellationToken)
     {
         string effectiveInputPath = inputPath;
@@ -255,48 +256,80 @@ public class FFmpegService
             }
 
             // Common filter pipeline builder: ensures original aspect ratio is preserved without empty/extra pixels
-            string BuildFilterGraph(double speedup)
+            string BuildFilterGraph(double speedup, VideoEffect activeEffect, double targetDur)
             {
-                var filters = new List<string> { "format=yuva420p" };
+                var preFilters = new List<string> { "format=yuva420p" };
 
                 if (removeGifBg == GifBackground.Black)
                 {
-                    filters.Add("colorkey=black:0.05:0.05");
+                    preFilters.Add("colorkey=black:0.05:0.05");
                 }
                 else if (removeGifBg == GifBackground.White)
                 {
-                    filters.Add("colorkey=white:0.05:0.05");
+                    preFilters.Add("colorkey=white:0.05:0.05");
                 }
 
                 // Preserve original aspect ratio: scale the largest side to 512, keeping the other side even and <= 512
-                filters.Add("scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'");
+                preFilters.Add("scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'");
 
                 if (speedup > 1.01)
                 {
-                    filters.Add($"setpts={(1.0 / speedup).ToString(System.Globalization.CultureInfo.InvariantCulture)}*PTS");
+                    preFilters.Add($"setpts={(1.0 / speedup).ToString(System.Globalization.CultureInfo.InvariantCulture)}*PTS");
                 }
 
-                filters.Add("fps=30");
+                preFilters.Add("fps=30");
 
+                var postFilters = new List<string>();
                 if (corners == CornerRadius.Circle)
                 {
-                    filters.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
+                    postFilters.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
                 }
                 else if (corners != CornerRadius.None)
                 {
                     int r = (int)corners;
                     // Clamp corner radius to min(r, min(W/2, H/2)) to prevent geometric distortions
-                    filters.Add($"geq=lum='p(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
+                    postFilters.Add($"geq=lum='p(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
                 }
 
-                return string.Join(",", filters);
+                string preStr = string.Join(",", preFilters);
+                string postStr = postFilters.Count > 0 ? "," + string.Join(",", postFilters) : "";
+                var culture = System.Globalization.CultureInfo.InvariantCulture;
+
+                switch (activeEffect)
+                {
+                    case VideoEffect.Reverse:
+                        return $"{preStr},reverse{postStr}";
+
+                    case VideoEffect.FreezeFrame:
+                    {
+                        double freezeActionDur = Math.Max(0.5, targetDur - 1.0);
+                        return $"{preStr},trim=0:{freezeActionDur.ToString("F4", culture)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1{postStr}";
+                    }
+
+                    case VideoEffect.Boomerang:
+                    {
+                        double halfDur = targetDur / 2.0;
+                        return $"{preStr},trim=0:{halfDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format=yuva420p{postStr}";
+                    }
+
+                    case VideoEffect.Crossfade:
+                    {
+                        const double transitionDur = 5.0 / 30.0; // 5 frames @ 30 fps (~0.166667s)
+                        double offset = targetDur - (2.0 * transitionDur);
+                        return $"{preStr},trim=0:{targetDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[main][loop];[main]trim={transitionDur.ToString("F4", culture)}:{targetDur.ToString("F4", culture)},setpts=PTS-STARTPTS[m];[loop]trim=0:{transitionDur.ToString("F4", culture)},setpts=PTS-STARTPTS[l];[m][l]xfade=transition=fade:duration={transitionDur.ToString("F4", culture)}:offset={offset.ToString("F4", culture)},format=yuva420p{postStr}";
+                    }
+
+                    case VideoEffect.None:
+                    default:
+                        return string.IsNullOrEmpty(postStr) ? preStr : preStr + postStr;
+                }
             }
 
             // Case 1: Photo -> Video Sticker (Standard default parameters: 3s loop, CRF 24, 300 Kbps)
             if (isPhoto)
             {
                 _logger.LogInformation("Converting photo {InputPath} to WebM sticker with default parameters (Duration: 3s, CRF: 24, Bitrate: 300K).", inputPath);
-                string photoFilters = BuildFilterGraph(1.0);
+                string photoFilters = BuildFilterGraph(1.0, VideoEffect.None, 3.0);
                 string photoArgs = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{photoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
 
                 await RunFFmpegCommandAsync(photoArgs, cancellationToken);
@@ -344,25 +377,54 @@ public class FFmpegService
             double targetDuration = Math.Min(effectiveDuration, maxAllowedDuration);
             if (targetDuration < 0.5) targetDuration = 0.5;
 
-            _logger.LogInformation("Processing video sticker: Input={InputPath}, ProbedDuration={ProbedDuration:F2}s, Speed={Speedup}x, EffectiveDuration={EffectiveDuration:F2}s, TargetDuration={TargetDuration:F2}s, MaxLimit={MaxAllowedDuration}s, Mode={Mode}", 
-                inputPath, probedDuration, speedupFactor, effectiveDuration, targetDuration, maxAllowedDuration, compressionMode);
+            // Effect duration safety checks
+            VideoEffect activeEffect = effect;
+            if (activeEffect == VideoEffect.Crossfade)
+            {
+                // Crossfade needs at least 2 * 5 frames (approx 0.34s) plus margin -> min 1.0s
+                if (targetDuration < 1.0)
+                {
+                    _logger.LogWarning("Video duration ({Duration:F2}s) is too short for crossfade. Disabling crossfade effect.", targetDuration);
+                    activeEffect = VideoEffect.None;
+                }
+            }
+            else if (activeEffect == VideoEffect.FreezeFrame)
+            {
+                // Freeze frame requires at least 1.5s (0.5s action + 1s freeze)
+                if (targetDuration < 1.5)
+                {
+                    _logger.LogWarning("Video duration ({Duration:F2}s) is too short for freeze frame. Disabling freeze frame effect.", targetDuration);
+                    activeEffect = VideoEffect.None;
+                }
+            }
 
-            string videoFilters = BuildFilterGraph(speedupFactor);
+            // Output duration after effect processing
+            double outputDuration = targetDuration;
+            if (activeEffect == VideoEffect.Crossfade)
+            {
+                // xfade overlap reduces total duration by transition duration (5 frames @ 30fps)
+                outputDuration = targetDuration - (5.0 / 30.0);
+            }
+
+            _logger.LogInformation("Processing video sticker: Input={InputPath}, ProbedDuration={ProbedDuration:F2}s, Speed={Speedup}x, EffectiveDuration={EffectiveDuration:F2}s, TargetDuration={TargetDuration:F2}s, OutputDuration={OutputDuration:F2}s, MaxLimit={MaxAllowedDuration}s, Mode={Mode}, Effect={Effect}", 
+                inputPath, probedDuration, speedupFactor, effectiveDuration, targetDuration, outputDuration, maxAllowedDuration, compressionMode, activeEffect);
+
+            string videoFilters = BuildFilterGraph(speedupFactor, activeEffect, targetDuration);
 
             // Execute selected compression algorithm
             switch (compressionMode)
             {
                 case VideoCompressionMode.Trim:
-                    await ExecuteTrimCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, targetDuration, cancellationToken);
+                    await ExecuteTrimCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, outputDuration, cancellationToken);
                     break;
 
                 case VideoCompressionMode.Adaptive:
-                    await ExecuteAdaptiveCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, targetDuration, cancellationToken);
+                    await ExecuteAdaptiveCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, outputDuration, cancellationToken);
                     break;
 
                 case VideoCompressionMode.Heavy:
                     candidatePath = outputPath + ".candidate.webm";
-                    await ExecuteHeavyCompressionAsync(effectiveInputPath, outputPath, candidatePath, inputDecoder, videoFilters, targetDuration, cancellationToken);
+                    await ExecuteHeavyCompressionAsync(effectiveInputPath, outputPath, candidatePath, inputDecoder, videoFilters, outputDuration, cancellationToken);
                     break;
             }
 
