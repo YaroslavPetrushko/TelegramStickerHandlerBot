@@ -1,7 +1,8 @@
+.idea/
+.aiassistant/
 bin/
 obj/
 /packages/
-riderModule.iml
-/_ReSharper.Caches/
-appsettings.json
 /storage/
+tools/
+appsettings.json
