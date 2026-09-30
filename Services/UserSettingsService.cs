@@ -39,7 +39,8 @@ public class UserSettingsService
                     IsWhitelisted INTEGER NOT NULL DEFAULT 0,
                     CompressionCategory INTEGER NOT NULL DEFAULT 3,
                     CompressionMode INTEGER NOT NULL DEFAULT 0,
-                    VideoSpeed INTEGER NOT NULL DEFAULT 1
+                    VideoSpeed INTEGER NOT NULL DEFAULT 1,
+                    Effect INTEGER NOT NULL DEFAULT 0
                 );";
 
             using (var command = new SqliteCommand(createTableSql, connection))
@@ -50,7 +51,9 @@ public class UserSettingsService
             // Schema migration: Alter table to add new columns if upgrading from an older version
             try
             {
-                using var alterCommand = new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN IsWhitelisted INTEGER NOT NULL DEFAULT 0;", connection);
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN IsWhitelisted INTEGER NOT NULL DEFAULT 0;",
+                        connection);
                 alterCommand.ExecuteNonQuery();
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
@@ -60,7 +63,11 @@ public class UserSettingsService
 
             try
             {
-                using var alterCommand = new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN CompressionCategory INTEGER NOT NULL DEFAULT 3;", connection);
+                using var alterCommand =
+                    new SqliteCommand(
+                        "ALTER TABLE UserSettings ADD COLUMN CompressionCategory INTEGER NOT NULL DEFAULT 3;",
+                        connection);
+
                 alterCommand.ExecuteNonQuery();
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
@@ -70,7 +77,10 @@ public class UserSettingsService
 
             try
             {
-                using var alterCommand = new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN CompressionMode INTEGER NOT NULL DEFAULT 0;", connection);
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN CompressionMode INTEGER NOT NULL DEFAULT 0;",
+                        connection);
+
                 alterCommand.ExecuteNonQuery();
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
@@ -80,14 +90,30 @@ public class UserSettingsService
 
             try
             {
-                using var alterCommand = new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN VideoSpeed INTEGER NOT NULL DEFAULT 1;", connection);
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN VideoSpeed INTEGER NOT NULL DEFAULT 1;",
+                        connection);
+
                 alterCommand.ExecuteNonQuery();
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
             {
                 // Ignore
             }
+            
+            try
+            {
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN Effect INTEGER NOT NULL DEFAULT 0;",
+                        connection);
 
+                alterCommand.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
+            {
+                // Ignore
+            }
+            
             var createStatsTableSql = @"
                 CREATE TABLE IF NOT EXISTS GlobalStats (
                     StatKey TEXT PRIMARY KEY,
@@ -120,10 +146,9 @@ public class UserSettingsService
     private void MigrateJsonSettingsIfNeeded()
     {
         var jsonFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usersettings.json");
-        if (!File.Exists(jsonFilePath))
-        {
-            return;
-        }
+
+        if (!File.Exists(jsonFilePath)) return;
+
 
         _logger.LogInformation("Found legacy usersettings.json. Starting migration to SQLite...");
 
@@ -132,8 +157,9 @@ public class UserSettingsService
             var json = File.ReadAllText(jsonFilePath);
             var loaded = JsonSerializer.Deserialize<Dictionary<string, UserSettings>>(json);
             if (loaded != null && loaded.Count > 0)
-            {
+
                 lock (_lock)
+
                 {
                     using var connection = new SqliteConnection(_connectionString);
                     connection.Open();
@@ -141,11 +167,15 @@ public class UserSettingsService
                     using var transaction = connection.BeginTransaction();
 
                     var insertSql = @"
-                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed)
-                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed);";
+
+                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect)
+
+                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect);";
+
 
                     using var command = new SqliteCommand(insertSql, connection, transaction);
-                    
+
+
                     var userIdParam = command.Parameters.Add("$userId", SqliteType.Integer);
                     var cornersParam = command.Parameters.Add("$corners", SqliteType.Integer);
                     var languageParam = command.Parameters.Add("$language", SqliteType.Integer);
@@ -155,10 +185,15 @@ public class UserSettingsService
                     var compModeParam = command.Parameters.Add("$compMode", SqliteType.Integer);
                     var speedParam = command.Parameters.Add("$videoSpeed", SqliteType.Integer);
 
-                    int migratedCount = 0;
+                    var effectParam = command.Parameters.Add("$effect", SqliteType.Integer);
+
+
+                    var migratedCount = 0;
+
                     foreach (var kvp in loaded)
-                    {
-                        if (long.TryParse(kvp.Key, out long userId))
+
+                        if (long.TryParse(kvp.Key, out var userId))
+
                         {
                             var settings = kvp.Value;
                             userIdParam.Value = userId;
@@ -170,6 +205,9 @@ public class UserSettingsService
                             compModeParam.Value = (int)settings.CompressionMode;
                             speedParam.Value = (int)settings.Speed;
 
+                            effectParam.Value = (int)settings.Effect;
+
+
                             command.ExecuteNonQuery();
                             migratedCount++;
 
@@ -177,19 +215,20 @@ public class UserSettingsService
                             settings.UserId = userId;
                             _settings[userId] = settings;
                         }
-                    }
+
 
                     transaction.Commit();
-                    _logger.LogInformation("Successfully migrated {Count} user settings from JSON to SQLite.", migratedCount);
+
+                    _logger.LogInformation("Successfully migrated {Count} user settings from JSON to SQLite.",
+                        migratedCount);
                 }
-            }
+
 
             // Rename the legacy JSON file so we don't attempt migration again
             var backupPath = jsonFilePath + ".bak";
-            if (File.Exists(backupPath))
-            {
-                File.Delete(backupPath);
-            }
+
+            if (File.Exists(backupPath)) File.Delete(backupPath);
+
             File.Move(jsonFilePath, backupPath);
             _logger.LogInformation("Legacy usersettings.json renamed to usersettings.json.bak.");
         }
@@ -203,10 +242,8 @@ public class UserSettingsService
     {
         lock (_lock)
         {
-            if (_settings.TryGetValue(userId, out var cachedSettings))
-            {
-                return cachedSettings;
-            }
+            if (_settings.TryGetValue(userId, out var cachedSettings)) return cachedSettings;
+
 
             // Load from Database
             var dbSettings = LoadSettingsFromDb(userId);
@@ -248,10 +285,11 @@ public class UserSettingsService
             userSettings.Corners = CornerRadius.None;
             userSettings.ReformatStickers = true;
             userSettings.RemoveGifBackground = GifBackground.None;
-            if (!preserveLanguage)
-            {
-                userSettings.Language = BotLanguage.UA;
-            }
+
+            userSettings.Effect = VideoEffect.None;
+
+            if (!preserveLanguage) userSettings.Language = BotLanguage.UA;
+
             userSettings.IsWhitelisted = isWhitelisted;
 
             SaveSettingsToDb(userSettings);
@@ -266,7 +304,9 @@ public class UserSettingsService
             connection.Open();
 
             var querySql = @"
-                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed
+
+                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect
+
                 FROM UserSettings
                 WHERE UserId = $userId;";
 
@@ -275,7 +315,6 @@ public class UserSettingsService
 
             using var reader = command.ExecuteReader();
             if (reader.Read())
-            {
                 return new UserSettings
                 {
                     UserId = userId,
@@ -284,12 +323,23 @@ public class UserSettingsService
                     ReformatStickers = reader.GetInt32(2) != 0,
                     RemoveGifBackground = (GifBackground)reader.GetInt32(3),
                     IsWhitelisted = reader.GetInt32(4) != 0,
-                    CompressionCategory = !reader.IsDBNull(5) ? (VideoCompressionCategory)reader.GetInt32(5) : VideoCompressionCategory.UpTo3s,
-                    CompressionMode = !reader.IsDBNull(6) ? (VideoCompressionMode)reader.GetInt32(6) : VideoCompressionMode.Adaptive,
-                    Speed = !reader.IsDBNull(7) ? (VideoSpeed)reader.GetInt32(7) : VideoSpeed.Speed1x
+
+                    CompressionCategory = !reader.IsDBNull(5)
+                        ? (VideoCompressionCategory)reader.GetInt32(5)
+                        : VideoCompressionCategory.UpTo3s,
+
+                    CompressionMode = !reader.IsDBNull(6)
+                        ? (VideoCompressionMode)reader.GetInt32(6)
+                        : VideoCompressionMode.Adaptive,
+
+                    Speed = !reader.IsDBNull(7) ? (VideoSpeed)reader.GetInt32(7) : VideoSpeed.Speed1x,
+
+                    Effect = reader.FieldCount > 8 && !reader.IsDBNull(8)
+                        ? (VideoEffect)reader.GetInt32(8)
+                        : VideoEffect.None
                 };
-            }
         }
+
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load user settings for UserId {UserId} from SQLite.", userId);
@@ -306,8 +356,11 @@ public class UserSettingsService
             connection.Open();
 
             var insertSql = @"
-                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed)
-                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed);";
+
+                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect)
+
+                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect);";
+
 
             using var command = new SqliteCommand(insertSql, connection);
             command.Parameters.AddWithValue("$userId", settings.UserId);
@@ -398,7 +451,11 @@ public class UserSettingsService
 
     #region Username Mapping
 
-    public void SaveUsernameMap(string username, long userId) => RecordUsername(userId, username);
+    public void SaveUsernameMap(string username, long userId)
+    {
+        RecordUsername(userId, username);
+    }
+
 
     public void RecordUsername(long userId, string? username)
     {
@@ -446,11 +503,10 @@ public class UserSettingsService
                 command.Parameters.AddWithValue("$username", username);
 
                 var result = command.ExecuteScalar();
-                if (result != null && long.TryParse(result.ToString(), out long uid))
-                {
-                    return uid;
-                }
+
+                if (result != null && long.TryParse(result.ToString(), out var uid)) return uid;
             }
+
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to get UserId by username {Username}.", username);
@@ -475,14 +531,16 @@ public class UserSettingsService
                     FROM UserSettings u
                     LEFT JOIN UsernameMap m ON u.UserId = m.UserId
                     WHERE u.IsWhitelisted = 1;";
-
+                
                 using var command = new SqliteCommand(querySql, connection);
                 using var reader = command.ExecuteReader();
-
+                
                 while (reader.Read())
                 {
-                    long uid = reader.GetInt64(0);
-                    string? username = reader.IsDBNull(1) ? null : reader.GetString(1);
+                    var uid = reader.GetInt64(0);
+
+                    var username = reader.IsDBNull(1) ? null : reader.GetString(1);
+
                     result.Add((uid, username));
                 }
             }

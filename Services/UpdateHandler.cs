@@ -539,6 +539,7 @@ public class UpdateHandler
                     settings.Speed,
                     settings.Corners, 
                     settings.RemoveGifBackground,
+                    settings.Effect,
                     cancellationToken);
             }
             finally
@@ -676,6 +677,16 @@ public class UpdateHandler
             _ => "Unknown"
         };
 
+        string effectValueText = settings.Effect switch
+        {
+            VideoEffect.None => Localization.Get("EffNone", settings.Language),
+            VideoEffect.Crossfade => Localization.Get("EffCrossfade", settings.Language),
+            VideoEffect.Boomerang => Localization.Get("EffBoomerang", settings.Language),
+            VideoEffect.Reverse => Localization.Get("EffReverse", settings.Language),
+            VideoEffect.FreezeFrame => Localization.Get("EffFreezeFrame", settings.Language),
+            _ => "None"
+        };
+
         string text = Localization.Format(
             "SettingsTitle", 
             settings.Language, 
@@ -683,7 +694,8 @@ public class UpdateHandler
             longVideoValueText, 
             cornersValueText, 
             reformatValueText,
-            removeBgValueText);
+            removeBgValueText,
+            effectValueText);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
@@ -699,7 +711,8 @@ public class UpdateHandler
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnRemoveBg", settings.Language), "set_menu:removebg")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnRemoveBg", settings.Language), "set_menu:removebg"),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnEffects", settings.Language), "set_menu:effects")
             },
             new[]
             {
@@ -953,6 +966,55 @@ public class UpdateHandler
         );
     }
 
+    private async Task SendEffectsSubmenuAsync(long chatId, long userId, int messageId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        string activeNone = settings.Effect == VideoEffect.None ? " ✅" : "";
+        string activeCrossfade = settings.Effect == VideoEffect.Crossfade ? " ✅" : "";
+        string activeBoomerang = settings.Effect == VideoEffect.Boomerang ? " ✅" : "";
+        string activeReverse = settings.Effect == VideoEffect.Reverse ? " ✅" : "";
+        string activeFreeze = settings.Effect == VideoEffect.FreezeFrame ? " ✅" : "";
+
+        string text = Localization.Get("SubEffectsTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnEffNone", settings.Language)}{activeNone}", "set_val:eff:none")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnEffCrossfade", settings.Language)}{activeCrossfade}", "set_val:eff:crossfade")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnEffBoomerang", settings.Language)}{activeBoomerang}", "set_val:eff:boomerang")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnEffReverse", settings.Language)}{activeReverse}", "set_val:eff:reverse")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnEffFreezeFrame", settings.Language)}{activeFreeze}", "set_val:eff:freeze")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), "set_menu:main")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId: chatId,
+            messageId: messageId,
+            text: text,
+            parseMode: ParseMode.Markdown,
+            replyMarkup: keyboard,
+            cancellationToken: cancellationToken
+        );
+    }
+
     private async Task SafeEditMessageTextAsync(
         ChatId chatId,
         int messageId,
@@ -1077,6 +1139,13 @@ public class UpdateHandler
             return;
         }
 
+        if (data == "set_menu:effects")
+        {
+            await SendEffectsSubmenuAsync(chatId, userId, messageId, cancellationToken);
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
         // Handle value updates
         if (data.StartsWith("set_val:"))
         {
@@ -1170,6 +1239,18 @@ public class UpdateHandler
                         _ => s.RemoveGifBackground
                     };
                 }
+                else if (category == "eff")
+                {
+                    s.Effect = value switch
+                    {
+                        "none" => VideoEffect.None,
+                        "crossfade" => VideoEffect.Crossfade,
+                        "boomerang" => VideoEffect.Boomerang,
+                        "reverse" => VideoEffect.Reverse,
+                        "freeze" => VideoEffect.FreezeFrame,
+                        _ => s.Effect
+                    };
+                }
             });
 
             // Answer callback query first
@@ -1194,6 +1275,9 @@ public class UpdateHandler
                     break;
                 case "bg":
                     await SendRemoveBgSubmenuAsync(chatId, userId, messageId, cancellationToken);
+                    break;
+                case "eff":
+                    await SendEffectsSubmenuAsync(chatId, userId, messageId, cancellationToken);
                     break;
                 default:
                     await SendSettingsMenuAsync(chatId, userId, messageId, cancellationToken);
