@@ -256,7 +256,7 @@ public class FFmpegService
             }
 
             // Common filter pipeline builder: ensures original aspect ratio is preserved without empty/extra pixels
-            string BuildFilterGraph(double speedup, VideoEffect activeEffect, double targetDur)
+            string BuildFilterGraph(double speedup, VideoEffect activeEffect, double targetDur, VideoCompressionCategory category)
             {
                 var preFilters = new List<string> { "format=yuva420p" };
 
@@ -308,8 +308,17 @@ public class FFmpegService
 
                     case VideoEffect.Boomerang:
                     {
-                        double halfDur = targetDur / 2.0;
-                        return $"{preStr},trim=0:{halfDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format=yuva420p{postStr}";
+                        if (category == VideoCompressionCategory.UpTo3s)
+                        {
+                            // Boomerang with auto-speedup: plays entire segment up to 3s at 2x speed forward + backward without trimming
+                            return $"{preStr},trim=0:{targetDur.ToString("F4", culture)},setpts=0.5*PTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format=yuva420p{postStr}";
+                        }
+                        else
+                        {
+                            // Boomerang with full length: normal speed forward + backward up to 10s sticker limit
+                            double halfDur = targetDur / 2.0;
+                            return $"{preStr},trim=0:{halfDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format=yuva420p{postStr}";
+                        }
                     }
 
                     case VideoEffect.Crossfade:
@@ -329,7 +338,7 @@ public class FFmpegService
             if (isPhoto)
             {
                 _logger.LogInformation("Converting photo {InputPath} to WebM sticker with default parameters (Duration: 3s, CRF: 24, Bitrate: 300K).", inputPath);
-                string photoFilters = BuildFilterGraph(1.0, VideoEffect.None, 3.0);
+                string photoFilters = BuildFilterGraph(1.0, VideoEffect.None, 3.0, compressionCategory);
                 string photoArgs = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{photoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
 
                 await RunFFmpegCommandAsync(photoArgs, cancellationToken);
@@ -398,18 +407,34 @@ public class FFmpegService
                 }
             }
 
-            // Output duration after effect processing
+            // Output duration and target duration after effect processing
             double outputDuration = targetDuration;
             if (activeEffect == VideoEffect.Crossfade)
             {
                 // xfade overlap reduces total duration by transition duration (5 frames @ 30fps)
                 outputDuration = targetDuration - (5.0 / 30.0);
             }
+            else if (activeEffect == VideoEffect.Boomerang)
+            {
+                if (compressionCategory == VideoCompressionCategory.UpTo3s)
+                {
+                    // Boomerang (Auto-SpeedUp): preserves entire video up to 3s, speeds up 2x -> output is targetDuration <= 3.0s
+                    outputDuration = targetDuration;
+                }
+                else
+                {
+                    // Boomerang (Full Length): plays up to 5s at normal speed forward + backward -> output up to 10.0s
+                    double halfDur = Math.Min(effectiveDuration, 5.0);
+                    if (halfDur < 0.5) halfDur = 0.5;
+                    outputDuration = halfDur * 2.0;
+                    targetDuration = outputDuration;
+                }
+            }
 
-            _logger.LogInformation("Processing video sticker: Input={InputPath}, ProbedDuration={ProbedDuration:F2}s, Speed={Speedup}x, EffectiveDuration={EffectiveDuration:F2}s, TargetDuration={TargetDuration:F2}s, OutputDuration={OutputDuration:F2}s, MaxLimit={MaxAllowedDuration}s, Mode={Mode}, Effect={Effect}", 
-                inputPath, probedDuration, speedupFactor, effectiveDuration, targetDuration, outputDuration, maxAllowedDuration, compressionMode, activeEffect);
+            _logger.LogInformation("Processing video sticker: Input={InputPath}, ProbedDuration={ProbedDuration:F2}s, Speed={Speedup}x, EffectiveDuration={EffectiveDuration:F2}s, TargetDuration={TargetDuration:F2}s, OutputDuration={OutputDuration:F2}s, MaxLimit={MaxAllowedDuration}s, Mode={Mode}, Effect={Effect}, Category={Category}", 
+                inputPath, probedDuration, speedupFactor, effectiveDuration, targetDuration, outputDuration, maxAllowedDuration, compressionMode, activeEffect, compressionCategory);
 
-            string videoFilters = BuildFilterGraph(speedupFactor, activeEffect, targetDuration);
+            string videoFilters = BuildFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory);
 
             // Execute selected compression algorithm
             switch (compressionMode)
