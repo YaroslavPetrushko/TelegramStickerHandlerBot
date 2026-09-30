@@ -356,9 +356,7 @@ public class UserSettingsService
             connection.Open();
 
             var insertSql = @"
-
                 INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect)
-
                 VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect);";
 
 
@@ -372,6 +370,7 @@ public class UserSettingsService
             command.Parameters.AddWithValue("$compressionCategory", (int)settings.CompressionCategory);
             command.Parameters.AddWithValue("$compressionMode", (int)settings.CompressionMode);
             command.Parameters.AddWithValue("$videoSpeed", (int)settings.Speed);
+            command.Parameters.AddWithValue("$effect", (int)settings.Effect);
 
             command.ExecuteNonQuery();
             _logger.LogDebug("Saved user settings for UserId {UserId} to SQLite.", settings.UserId);
