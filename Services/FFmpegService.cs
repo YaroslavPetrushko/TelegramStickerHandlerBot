@@ -217,7 +217,6 @@ public class FFmpegService
     {
         string effectiveInputPath = inputPath;
         string? tempPngPath = null;
-        string? candidatePath = null;
 
         try
         {
@@ -361,8 +360,7 @@ public class FFmpegService
                     break;
 
                 case VideoCompressionMode.Heavy:
-                    candidatePath = outputPath + ".candidate.webm";
-                    await ExecuteHeavyCompressionAsync(effectiveInputPath, outputPath, candidatePath, inputDecoder, videoFilters, targetDuration, cancellationToken);
+                    await ExecuteHeavyCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, targetDuration, cancellationToken);
                     break;
             }
 
@@ -376,10 +374,6 @@ public class FFmpegService
             if (tempPngPath != null && File.Exists(tempPngPath))
             {
                 try { File.Delete(tempPngPath); } catch { }
-            }
-            if (candidatePath != null && File.Exists(candidatePath))
-            {
-                try { File.Delete(candidatePath); } catch { }
             }
         }
     }
@@ -440,225 +434,174 @@ public class FFmpegService
         _logger.LogWarning("[Trim Final] Output file slightly exceeds 256 KB. Handing over to Telegram API.");
     }
 
-    /// <summary>
-    /// Mode 2: Adaptive (Top-Down)
-    /// Searches from highest quality down to lower quality until file fits within 256 KB.
-    /// The first pass that meets <= 256 KB is the highest-quality candidate possible.
-    /// </summary>
-    private async Task ExecuteAdaptiveCompressionAsync(
-        string inputPath, 
-        string outputPath, 
-        string inputDecoder, 
-        string videoFilters, 
-        double duration, 
-        CancellationToken cancellationToken)
+    // =====================================================================
+    // Shared "maximum quality under the size limit" engine (Adaptive + Heavy)
+    // =====================================================================
+
+    private const long MaxStickerBytes = 256 * 1024;
+
+    // In constrained-quality mode CRF is only a quality ceiling, the bitrate is what really
+    // controls file size. So bitrate is the ONLY parameter the search moves.
+    private const int QualityCeilingCrf = 10;
+
+    private const int MinBitrateKbps = 20;
+
+    private sealed record SearchProfile(
+        string Name,
+        double InitialFill,   // first guess = InitialFill * (bitrate that would fill the limit exactly)
+        double AcceptFill,    // stop as soon as a valid file uses >= AcceptFill of the limit
+        int MaxEncodes,       // max number of pass-2 encodes
+        int Pass1Speed,
+        int Pass2Speed);
+
+    // Adaptive: optimistic start (usually 1-2 encodes), fast encoder, ~95% fill is good enough.
+    private static readonly SearchProfile AdaptiveProfile = new("Adaptive", 0.95, 0.95, 5, 4, 2);
+
+    // Heavy: conservative start (a valid file exists after the 1st encode), slower encoder, tighter fill.
+    private static readonly SearchProfile HeavyProfile = new("Heavy", 0.60, 0.985, 7, 4, 1);
+
+    private Task ExecuteAdaptiveCompressionAsync(
+        string inputPath, string outputPath, string inputDecoder, string videoFilters,
+        double duration, CancellationToken cancellationToken)
+        => SearchBestFitAsync(AdaptiveProfile, inputPath, outputPath, inputDecoder, videoFilters, duration, cancellationToken);
+
+    private Task ExecuteHeavyCompressionAsync(
+        string inputPath, string outputPath, string inputDecoder, string videoFilters,
+        double duration, CancellationToken cancellationToken)
+        => SearchBestFitAsync(HeavyProfile, inputPath, outputPath, inputDecoder, videoFilters, duration, cancellationToken);
+
+    private static string BuildVp9Args(string sourcePath, int bitrateKbps, int speed, int pass, string passLogPrefix, string outputPath)
     {
-        _logger.LogInformation("--> Executing Adaptive (top-down) compression: Target duration {Duration:F2}s", duration);
-
-        int crf = 10; // High initial quality
-        int bitrateKbps = Math.Clamp((int)(2000.0 / duration), 140, 1000);
-        int maxAttempts = 8;
-
-        int prevOverLimitBitrate = 0;
-        int prevOverLimitCrf = 0;
-        bool hasOverLimit = false;
-
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            string args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
-
-            _logger.LogInformation("[Adaptive Attempt {Attempt}/{MaxAttempts}] Starting encode: duration={Duration:F2}s, bitrate={Bitrate}Kbps, crf={Crf}", 
-                attempt, maxAttempts, duration, bitrateKbps, crf);
-
-            await RunFFmpegCommandAsync(args, cancellationToken);
-
-            if (File.Exists(outputPath))
-            {
-                long size = new FileInfo(outputPath).Length;
-                _logger.LogInformation("[Adaptive Attempt {Attempt}/{MaxAttempts}] Output size: {SizeKB:F2} KB (limit: 256 KB)", attempt, maxAttempts, size / 1024.0);
-
-                if (size <= 256 * 1024)
-                {
-                    _logger.LogInformation("[Adaptive Success] Top-down candidate accepted on attempt {Attempt}/{MaxAttempts} ({SizeKB:F2} KB <= 256 KB, crf={Crf}, bitrate={Bitrate}Kbps).", 
-                        attempt, maxAttempts, size / 1024.0, crf, bitrateKbps);
-
-                    // Mini-step: If we stepped down from an overflowing attempt and have > 10 KB margin to 256 KB limit,
-                    // interpolate a midpoint candidate between the failing high-quality pass and the current safe pass.
-                    long marginBytes = (256 * 1024) - size;
-                    if (hasOverLimit && marginBytes > 10 * 1024)
-                    {
-                        int midBitrate = (prevOverLimitBitrate + bitrateKbps) / 2;
-                        int midCrf = (prevOverLimitCrf + crf) / 2;
-
-                        if (midBitrate > bitrateKbps || midCrf < crf)
-                        {
-                            string candidatePath = outputPath + ".ministep.webm";
-                            try
-                            {
-                                _logger.LogInformation("[Adaptive Mini-Step] Current size is {SizeKB:F2} KB (margin: {MarginKB:F2} KB). Testing midpoint: bitrate={MidBitrate}Kbps (prev failed: {HighBitrate}Kbps, current: {LowBitrate}Kbps), crf={MidCrf} (prev: {HighCrf}, current: {LowCrf})",
-                                    size / 1024.0, marginBytes / 1024.0, midBitrate, prevOverLimitBitrate, bitrateKbps, midCrf, prevOverLimitCrf, crf);
-
-                                string miniStepArgs = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {midCrf} -b:v {midBitrate}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
-                                await RunFFmpegCommandAsync(miniStepArgs, cancellationToken);
-
-                                if (File.Exists(candidatePath))
-                                {
-                                    long candidateSize = new FileInfo(candidatePath).Length;
-                                    _logger.LogInformation("[Adaptive Mini-Step] Candidate output size: {CandidateSizeKB:F2} KB (limit: 256 KB)", candidateSize / 1024.0);
-
-                                    if (candidateSize <= 256 * 1024)
-                                    {
-                                        File.Copy(candidatePath, outputPath, overwrite: true);
-                                        _logger.LogInformation("[Adaptive Mini-Step Success] Candidate accepted ({CandidateSizeKB:F2} KB <= 256 KB, crf={Crf}, bitrate={Bitrate}Kbps). Quality boosted.",
-                                            candidateSize / 1024.0, midCrf, midBitrate);
-                                    }
-                                    else
-                                    {
-                                        _logger.LogInformation("[Adaptive Mini-Step Overflow] Candidate exceeded 256 KB ({CandidateSizeKB:F2} KB). Retaining safe attempt {Attempt} ({SizeKB:F2} KB).",
-                                            candidateSize / 1024.0, attempt, size / 1024.0);
-                                    }
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger.LogWarning(ex, "[Adaptive Mini-Step] Failed during mini-step execution. Retaining safe attempt {Attempt}.", attempt);
-                            }
-                            finally
-                            {
-                                if (File.Exists(candidatePath))
-                                {
-                                    try { File.Delete(candidatePath); } catch { }
-                                }
-                            }
-                        }
-                    }
-
-                    return;
-                }
-
-                // File exceeds 256 KB: record overflowing parameters before stepping down
-                prevOverLimitBitrate = bitrateKbps;
-                prevOverLimitCrf = crf;
-                hasOverLimit = true;
-
-                // File exceeds 256 KB: calculate dynamic step-down ratio to target ~235 KB
-                double ratio = (235.0 * 1024.0) / size;
-                if (ratio >= 0.95) ratio = 0.85; // ensure meaningful reduction
-                bitrateKbps = Math.Max(40, (int)(bitrateKbps * ratio));
-                crf = Math.Min(48, crf + 4);
-
-                _logger.LogInformation("[Adaptive Step-Down] Adjusting parameters for attempt {NextAttempt}: new bitrate={Bitrate}Kbps, new crf={Crf}", 
-                    attempt + 1, bitrateKbps, crf);
-            }
-        }
-
-        _logger.LogWarning("[Adaptive Final] Completed {MaxAttempts} attempts. Sending best output file.", maxAttempts);
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"-y -i \"{sourcePath}\" ");
+        sb.Append($"-c:v libvpx-vp9 -pix_fmt yuva420p -b:v {bitrateKbps}K -crf {QualityCeilingCrf} ");
+        // One GOP for the whole clip (<= 10 s * 30 fps): key frames are expensive and a sticker never needs seeking.
+        sb.Append($"-g 300 -auto-alt-ref 1 -lag-in-frames 25 -row-mt 1 -speed {speed} -an ");
+        sb.Append($"-pass {pass} -passlogfile \"{passLogPrefix}\" ");
+        sb.Append(pass == 1 ? "-f null -" : $"\"{outputPath}\"");
+        return sb.ToString();
     }
 
-    /// <summary>
-    /// Mode 3: Heavy (Bottom-Up)
-    /// Starts from safe conservative parameters (guaranteeing <= 256 KB fit),
-    /// then tests higher quality passes. If a higher quality pass exceeds 256 KB,
-    /// falls back to the previous successful candidate.
-    /// </summary>
-    private async Task ExecuteHeavyCompressionAsync(
-        string inputPath, 
-        string outputPath, 
-        string candidatePath, 
-        string inputDecoder, 
-        string videoFilters, 
-        double duration, 
+    private async Task SearchBestFitAsync(
+        SearchProfile profile,
+        string inputPath,
+        string outputPath,
+        string inputDecoder,
+        string videoFilters,
+        double duration,
         CancellationToken cancellationToken)
     {
-        _logger.LogInformation("--> Executing Heavy (bottom-up) compression: Target duration {Duration:F2}s", duration);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var workDir = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
+        var token = Guid.NewGuid().ToString("N");
+        var sourcePath = Path.Combine(workDir, $"{token}_src.mkv");     // filtered, lossless intermediate
+        var passLog = Path.Combine(workDir, $"{token}_pass");           // unique per job (bot is concurrent)
+        var candidatePath = Path.Combine(workDir, $"{token}_cand.webm");
+        var bestPath = Path.Combine(workDir, $"{token}_best.webm");
 
-        // Pass 1: Baseline conservative parameters guaranteed to fit under 256 KB
-        int crf = 16;
-        int bitrateKbps = Math.Clamp((int)(1100.0 / duration), 35, 400);
+        // Bitrate (kbps) that would fill the limit exactly. Container overhead (~1-2 KB) is absorbed by AcceptFill.
+        double exactFitKbps = MaxStickerBytes * 8.0 / 1000.0 / duration;
+        double maxKbps = exactFitKbps * 1.8;
+        double bitrate = exactFitKbps * profile.InitialFill;
+        double aim = MaxStickerBytes * (profile.AcceptFill + 1.0) / 2.0;   // middle of the accept window
+
+        (double Kbps, long Size)? lo = null;    // highest bitrate that FIT
+        (double Kbps, long Size)? hi = null;    // lowest bitrate that OVERFLOWED
+        (double Kbps, long Size)? prev = null;
         long bestSize = 0;
+        int encodes = 0;
 
-        string pass1Args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
-
-        _logger.LogInformation("[Heavy Attempt 1/3 (Baseline)] Starting encode: duration={Duration:F2}s, bitrate={Bitrate}Kbps, crf={Crf}", 
-            duration, bitrateKbps, crf);
-
-        await RunFFmpegCommandAsync(pass1Args, cancellationToken);
-
-        if (!File.Exists(candidatePath))
+        try
         {
-            throw new Exception("FFmpeg Heavy mode failed to produce candidate file on baseline pass.");
-        }
+            // Filters (scale, geq corners, colorkey...) are expensive: run them ONCE into a lossless intermediate.
+            await RunFFmpegCommandAsync(
+                $"-y {inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -an -t {duration.ToString(inv)} -c:v ffv1 -pix_fmt yuva420p \"{sourcePath}\"",
+                cancellationToken);
 
-        long pass1Size = new FileInfo(candidatePath).Length;
-        _logger.LogInformation("[Heavy Attempt 1/3 (Baseline)] Output size: {SizeKB:F2} KB", pass1Size / 1024.0);
+            // First pass ONCE: its statistics do not depend on the target bitrate, so every pass 2 below reuses it.
+            await RunFFmpegCommandAsync(
+                BuildVp9Args(sourcePath, (int)bitrate, profile.Pass1Speed, 1, passLog, candidatePath), cancellationToken);
 
-        if (pass1Size <= 256 * 1024)
-        {
-            File.Copy(candidatePath, outputPath, overwrite: true);
-            bestSize = pass1Size;
-            _logger.LogInformation("[Heavy Promoted] Baseline pass accepted as candidate ({SizeKB:F2} KB <= 256 KB). Attempting quality upgrade (bottom-up)...", bestSize / 1024.0);
-
-            // Pass 2: Boost quality by ~35% bitrate and lower CRF by 5
-            int pass2Bitrate = (int)(bitrateKbps * 1.35);
-            int pass2Crf = Math.Max(22, crf - 5);
-
-            string pass2Args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {pass2Crf} -b:v {pass2Bitrate}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
-
-            _logger.LogInformation("[Heavy Attempt 2/3 (Upgrade 1)] Starting encode: bitrate={Bitrate}Kbps, crf={Crf}", pass2Bitrate, pass2Crf);
-            await RunFFmpegCommandAsync(pass2Args, cancellationToken);
-
-            if (File.Exists(candidatePath))
+            for (int attempt = 1; attempt <= profile.MaxEncodes; attempt++)
             {
-                long pass2Size = new FileInfo(candidatePath).Length;
-                _logger.LogInformation("[Heavy Attempt 2/3 (Upgrade 1)] Output size: {SizeKB:F2} KB", pass2Size / 1024.0);
+                int kbps = Math.Max(MinBitrateKbps, (int)Math.Round(bitrate));
+                await RunFFmpegCommandAsync(
+                    BuildVp9Args(sourcePath, kbps, profile.Pass2Speed, 2, passLog, candidatePath), cancellationToken);
+                encodes++;
 
-                if (pass2Size <= 256 * 1024)
+                long size = new FileInfo(candidatePath).Length;
+                _logger.LogInformation("[{Mode} {Attempt}/{Max}] bitrate={Kbps}Kbps size={SizeKB:F1} KB ({Fill:P1} of limit)",
+                    profile.Name, attempt, profile.MaxEncodes, kbps, size / 1024.0, (double)size / MaxStickerBytes);
+
+                if (size <= MaxStickerBytes)
                 {
-                    File.Copy(candidatePath, outputPath, overwrite: true);
-                    bestSize = pass2Size;
-                    _logger.LogInformation("[Heavy Promoted] Upgrade 1 accepted ({SizeKB:F2} KB <= 256 KB). Attempting Upgrade 2...", bestSize / 1024.0);
-
-                    // Pass 3: Final fine-tuning upgrade
-                    int pass3Bitrate = (int)(pass2Bitrate * 1.25);
-                    int pass3Crf = Math.Max(20, pass2Crf - 4);
-
-                    string pass3Args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {pass3Crf} -b:v {pass3Bitrate}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{candidatePath}\"";
-
-                    _logger.LogInformation("[Heavy Attempt 3/3 (Upgrade 2)] Starting encode: bitrate={Bitrate}Kbps, crf={Crf}", pass3Bitrate, pass3Crf);
-                    await RunFFmpegCommandAsync(pass3Args, cancellationToken);
-
-                    if (File.Exists(candidatePath))
+                    if (size > bestSize)
                     {
-                        long pass3Size = new FileInfo(candidatePath).Length;
-                        _logger.LogInformation("[Heavy Attempt 3/3 (Upgrade 2)] Output size: {SizeKB:F2} KB", pass3Size / 1024.0);
-
-                        if (pass3Size <= 256 * 1024)
-                        {
-                            File.Copy(candidatePath, outputPath, overwrite: true);
-                            bestSize = pass3Size;
-                            _logger.LogInformation("[Heavy Success] Upgrade 2 accepted ({SizeKB:F2} KB <= 256 KB). Max possible quality achieved.", bestSize / 1024.0);
-                        }
-                        else
-                        {
-                            _logger.LogInformation("[Heavy Reverted] Upgrade 2 exceeded 256 KB ({SizeKB:F2} KB). Retaining best candidate from Upgrade 1 ({BestSizeKB:F2} KB).", 
-                                pass3Size / 1024.0, bestSize / 1024.0);
-                        }
+                        File.Move(candidatePath, bestPath, overwrite: true);   // never lose a valid candidate
+                        bestSize = size;
                     }
+                    if (lo is null || kbps > lo.Value.Kbps) lo = (kbps, size);
+                    if (size >= profile.AcceptFill * MaxStickerBytes) break;
+                }
+                else if (hi is null || kbps < hi.Value.Kbps)
+                {
+                    hi = (kbps, size);
+                }
+
+                // ---- choose the next bitrate ----
+                if (lo is { } l && hi is { } h)
+                {
+                    if (h.Kbps / l.Kbps < 1.015) break;   // bracket is tight, nothing left to gain
+
+                    // Log-log interpolation between the best fitting and the smallest overflowing point.
+                    double denom = Math.Log(h.Size) - Math.Log(l.Size);
+                    double t = denom > 0 ? (Math.Log(aim) - Math.Log(l.Size)) / denom : 0.5;
+                    t = Math.Clamp(t, 0.1, 0.9);           // stay strictly inside the bracket
+                    bitrate = Math.Exp(Math.Log(l.Kbps) + t * (Math.Log(h.Kbps) - Math.Log(l.Kbps)));
+                }
+                else if (size > MaxStickerBytes)
+                {
+                    if (kbps <= MinBitrateKbps) break;
+                    bitrate = Math.Max(MinBitrateKbps, kbps * (aim / size) * 0.97);   // extra 3% to land under the limit
                 }
                 else
                 {
-                    _logger.LogInformation("[Heavy Reverted] Upgrade 1 exceeded 256 KB ({SizeKB:F2} KB). Retaining safe baseline candidate ({BestSizeKB:F2} KB).", 
-                        pass2Size / 1024.0, bestSize / 1024.0);
+                    // Under the accept window: raise bitrate, unless size is limited by the content, not by the budget.
+                    if (kbps >= maxKbps * 0.999) break;
+                    if (prev is { } p && kbps > p.Kbps * 1.1 && size < p.Size * 1.03) break;
+                    bitrate = Math.Min(maxKbps, kbps * Math.Min(1.6, aim / size));
                 }
+
+                prev = (kbps, size);
             }
+
+            if (bestSize == 0)
+            {
+                // Explicit failure instead of sending an oversized file to Telegram.
+                throw new InvalidOperationException(
+                    $"[{profile.Name}] No encode fit into {MaxStickerBytes / 1024} KB after {encodes} attempts (content too complex).");
+            }
+
+            File.Move(bestPath, outputPath, overwrite: true);
+            _logger.LogInformation("[{Mode} Done] {SizeKB:F1} KB ({Fill:P1} of limit) after {Encodes} encodes",
+                profile.Name, bestSize / 1024.0, (double)bestSize / MaxStickerBytes, encodes);
         }
-        else
+        finally
         {
-            // Edge case: baseline exceeded 256 KB -> perform emergency fallback pass
-            _logger.LogWarning("[Heavy Emergency] Baseline pass exceeded 256 KB ({SizeKB:F2} KB). Running emergency minimum-bitrate encode.", pass1Size / 1024.0);
-            string emergencyArgs = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf 48 -b:v 35K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
-            await RunFFmpegCommandAsync(emergencyArgs, cancellationToken);
+            TryDelete(sourcePath);
+            TryDelete(candidatePath);
+            TryDelete(bestPath);
+            try
+            {
+                foreach (var f in Directory.GetFiles(workDir, $"{token}_pass*")) TryDelete(f);
+            }
+            catch { /* best effort */ }
         }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
     private async Task RunFFmpegCommandAsync(string arguments, CancellationToken cancellationToken)
