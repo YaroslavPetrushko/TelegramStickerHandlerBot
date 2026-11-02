@@ -1,17 +1,51 @@
-# 🎬 Telegram Media Encoder Bot
+# 🎬 Telegram Media Encoder & Sticker Pack Statistics Bot
 
-A lightweight, robust, and highly configurable Telegram bot built on **.NET 10.0** that automates the conversion of various media files (photos, videos, GIFs, documents, and stickers) into fully compliant Telegram **WebM Video Stickers** (`.webm`).
+A lightweight, robust, and highly configurable Telegram bot built on **.NET 10.0** that combines advanced media-to-WebM video sticker conversion with automated sticker pack statistics tracking and channel synchronization.
 
-It uses **FFmpeg** under the hood for hardware/software video filtering and encoding, and supports a rich set of user-specific configurations via an interactive inline settings menu.
+It uses **FFmpeg** under the hood for hardware/software video filtering and encoding, **SQLite** for thread-safe state persistence, and provides rich interactive inline interfaces in both **English 🇬🇧** and **Ukrainian 🇺🇦**.
 
 ---
 
 ## ✨ Features
 
+### 📊 Sticker Pack Channel Statistics Tracking
+- **Automatic Channel Integration**: Detects when the bot is added to a statistics channel as an administrator via `MyChatMember` updates, verifying necessary permissions (`CanPostMessages`, `CanEditMessages`).
+- **Interactive Setup Wizard (`/addpack`)**:
+  - Configure sticker packs by sending a sticker from the pack, its link, or short name.
+  - Set the pack's creation date with a convenient `📅 Today` shortcut or manual date input (`DD.MM.YYYY`).
+  - Bind to an existing channel post (via post forward, direct message ID, or channel link) or let the bot automatically generate and track a new channel post.
+  - Set reminder schedules: `Daily (08:00 UTC / 10:00 UTC+2)`, `Monthly (1st of each month)`, `Custom interval (hours)`, or `Manual`.
+- **Intelligent `@Stickers` Parser**:
+  - Parses forwarded `/packstats` reports from `@Stickers` in both **English** and **Ukrainian** localization (e.g. `Статистика набору наліпок`, `Використано/Встановлено/Вилучено сьогодні/вчора`, `Усього використань/встановлень/вилучень`).
+  - Supports both `t.me/addstickers/...` and `telegram.me/addstickers/...` links, multi-period summaries, and date ranges.
+  - Prevents accidental triggers of the media converter fallback prompt when forwarding text stats.
+- **Automated Channel Post Synchronizer**:
+  - Computes deltas (`+1 972 📈`, `+91 📈`, `+5`) compared to previous snapshot.
+  - Formats and instantly posts or edits the bound post in the channel using Markdown:
+    ```markdown
+    Stickerpack: [Pack Title](https://t.me/addstickers/pack_name)
+    Created - 04.03.2026
+
+    *Last stats*
+    All time used: 12 684 (+1 972 📈)
+    All time installed: 746 (+91 📈)
+    All time deleted: 29 (+5)
+    ```
+- **Consolidated Reminder Scheduler**:
+  - Background service checks for due reminders every minute.
+  - If multiple packs trigger simultaneously (e.g. on the 1st of the month), consolidates them into a single summary reminder message with direct links to `@Stickers` `/packstats`.
+- **Streamlined Sticker Pack Management (`/packs`)**:
+  - Compact **10-pack pagination grid** (5 rows × 2 columns).
+  - Clean pagination navigation bar (`⬅️`, `📄 page / totalPages`, `➡️`).
+  - Dedicated **Action Card View** per pack (*"What action do you want to perform with this sticker pack?"*) offering `🔄 Refresh Stats`, `🗑 Delete from bot DB`, and `🔙 Back to list` to prevent accidental missclick deletions.
+
+---
+
+### 🎬 Advanced Video & Media Processing
 - **Multi-Format Processing**: Convert photos (JPG, PNG, WebP), videos (MP4, WebM, MOV), transparent/animated GIFs, documents, and existing Telegram stickers.
 - **Aspect Ratio & Geometry Preservation**: Scales video dimensions to match Telegram's exact constraints (largest dimension is 512px, the other is scale-proportional and even) without adding empty padding or black bars.
 - **Size-Constrained Multi-Pass Encoding**: Strict adherence to Telegram's **256 KB** sticker size limit via adaptive multi-pass VP9 encoding with yuva420p alpha transparency.
-- **🎬 Advanced Video Compression Engine**:
+- **Advanced Video Compression Engine**:
   - **Duration Categories**:
     - `⏱ Up to 3s`: Telegram standard video sticker limit.
     - `⏱ Up to 10s`: Extended duration stickers.
@@ -24,20 +58,18 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 - **Chroma Key Background Removal**: Key out black or white solid backgrounds from GIFs that lost transparency during Telegram's upload compression.
 - **Sticker Extraction & Reformatting**: Convert existing Telegram stickers (static WebP -> transparent PNG, animated TGS, video WebM) back to customizable original files.
 - **Dual Localization**: Fully localized in **Ukrainian 🇺🇦** and **English 🇬🇧** with reactive language switching.
-- **📊 Stickerpack Channel Statistics**:
-  - **Automatic Channel Integration**: Detects bot addition to channels as admin via `MyChatMember` updates and verifies post/edit permissions.
-  - **Interactive Setup Wizard (`/addpack`)**: Configure sticker packs by sending a sticker, pack link, or short name. Supports creation date (with "Today" shortcut), channel post binding (by forwarding post, message ID, or post link, or auto-generating a new message), and reminder schedule.
-  - **@Stickers Report Parser & Sync**: Parses forwarded `/packstats` reports from `@Stickers` (or manual `/setstats`), computes deltas (diffs with `📈`/`📉`), saves historical snapshots to SQLite, and instantly updates the dedicated channel message.
-  - **Automated Background Scheduler**: Runs in the background and sends punctual reminders at chosen intervals (daily at 08:00 UTC / 10:00 UTC+2, monthly on 1st day, or custom hours) with direct links to `@Stickers`.
-- **Concurrency, DoS Protection & Resilience**:
-  - **Per-User Sequential Queue (`UserMediaQueue`)**: Eliminates race conditions and guarantees FIFO order for each user's submissions.
-  - **Rate Limiting & Flood Protection**: Rejects extra requests when a user's queue exceeds `MaxUserQueueLimit`.
-  - **Global Concurrency Semaphore**: Prevents CPU starvation by throttling simultaneous FFmpeg encodes via `MaxConcurrentEncodes`.
-  - **Process Timeout & Zombie Tree Killer**: Enforces `ProcessTimeoutSeconds` on FFmpeg/FFprobe and terminates entire process trees on cancellation or timeout.
-  - **20 MB Guard**: Pre-download file size check prevents Telegram API `400 Bad Request: file is too big`.
-  - **Task Cancellation (`/cancel`)**: Users can cleanly cancel their currently running and pending jobs at any time.
+
+---
+
+### 🛡️ Concurrency, DoS Protection & Resilience
+- **Per-User Sequential Queue (`UserMediaQueue`)**: Eliminates race conditions and guarantees FIFO order for each user's submissions.
+- **Rate Limiting & Flood Protection**: Rejects extra requests when a user's queue exceeds `MaxUserQueueLimit`.
+- **Global Concurrency Semaphore**: Prevents CPU starvation by throttling simultaneous FFmpeg encodes via `MaxConcurrentEncodes`.
+- **Process Timeout & Zombie Tree Killer**: Enforces `ProcessTimeoutSeconds` on FFmpeg/FFprobe and terminates entire process trees on cancellation or timeout.
+- **20 MB Guard**: Pre-download file size check prevents Telegram API `400 Bad Request: file is too big`.
+- **Task Cancellation (`/cancel`)**: Users can cleanly cancel their currently running and pending jobs at any time.
 - **Persistence & Administration**:
-  - **SQLite Database**: Thread-safe persistence of user settings, global stats, and username mappings with automatic schema migration.
+  - **SQLite Database**: Thread-safe persistence of user settings, tracked packs, stats history, channel configurations, and username mappings.
   - **Whitelist System**: Admin whitelist (`/white_list`) allowing designated users to bypass queue limits.
   - **Automated Temp Cleanup**: Purges leftover temporary files on startup and runs a periodic background cleanup for files older than 1 hour.
 
@@ -61,19 +93,19 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 ├── appsettings.json            # Bot settings (Token, Username, AdminId, Limits)
 ├── usersettings.db             # Local SQLite database persisting user settings and stats
 └── Services/
-    ├── BotBackgroundService.cs # IHostedService running update loop and temp file cleanup
-    ├── BotSettings.cs          # Strong-typed representation of appsettings.json
-    ├── FFmpegService.cs        # FFmpeg/FFprobe execution, filters, and compression algorithms
+    ├── BotBackgroundService.cs         # IHostedService running update loop and temp file cleanup
+    ├── BotSettings.cs                  # Strongly typed representation of appsettings.json
+    ├── FFmpegService.cs                # FFmpeg/FFprobe execution, filters, and compression algorithms
     ├── Localization.cs                 # UA and ENG localized strings dictionary
     ├── StickerPackManagerService.cs    # Stickerpack setup wizard, forward handler, and post synchronizer
     ├── StickerPackModels.cs            # Domain models and enums for channels and sticker pack stats
     ├── StickerStatsFormatter.cs        # Format channel post messages with numbers and deltas
     ├── StickerStatsParser.cs           # Parse @Stickers reports and channel post references
     ├── StickerStatsSchedulerService.cs # Background hosted service sending scheduled reminders
-    ├── UpdateHandler.cs        # Orchestrator routing messages, commands, and callback queries
-    ├── UserMediaQueue.cs       # Thread-safe per-user sequential processing queue
-    ├── UserSettings.cs         # Domain models and enums (Compression, Corners, Language)
-    └── UserSettingsService.cs  # SQLite data access layer and schema migration
+    ├── UpdateHandler.cs                # Orchestrator routing messages, commands, and callback queries
+    ├── UserMediaQueue.cs               # Thread-safe per-user sequential processing queue
+    ├── UserSettings.cs                 # Domain models and enums (Compression, Corners, Language)
+    └── UserSettingsService.cs          # SQLite data access layer and schema migration
 ```
 
 ---
@@ -112,24 +144,47 @@ dotnet run
 
 ### User Commands
 - `/start` - Sends welcome message and usage instructions.
-- `/settings` - Displays interactive inline keyboard menu.
+- `/settings` - Displays interactive inline keyboard menu for media conversion.
 - `/stats` - Displays global bot statistics (media received, stickers created, reformatted, total volume).
 - `/cancel` - Aborts the user's currently processing and queued tasks.
-- `/packs` - Displays sticker pack & channel statistics management menu.
+- `/packs` - Opens the sticker pack & channel statistics management menu (paginated list, action card menu).
 - `/addpack` - Starts the interactive wizard to register a sticker pack for statistics tracking.
+- `/setstats <short_name>` - Manually binds the next forwarded `@Stickers` stats message to a specific sticker pack.
 
 ### Admin Commands
 - `/status` - Displays real-time server information, memory usage, active queues, and semaphore slots.
 - `/white_list` - Shows and manages whitelisted users (with inline delete buttons).
 - `/white_list add <id|@username>` - Adds a user to the whitelist.
 
-### Settings Menu
-- **Стиснення (Compression)**:
-  - Duration Category: `⏱ До 3 секунд` / `⏱ До 10 секунд`
-  - Compression Mode: `🧠 Адаптивний` / `✂️ Обрізання` / `📦 Сильне стиснення`
+### Settings Menu (`/settings`)
+- **Compression**:
+  - Duration Category: `⏱ Up to 3s` / `⏱ Up to 10s`
+  - Compression Mode: `🧠 Adaptive` / `✂️ Trim` / `📦 Heavy Compression`
   - Speed: `1x` / `1.5x` / `2x`
-- **Заокруглення кутів (Corners)**: `None`, `Small (20px)`, `Medium (40px)`, `Large (80px)`, `Circle / Ellipse`.
-- **Видалення фону GIF (Chroma Key)**: `Вимкнено`, `Чорний`, `Білий`.
-- **Реформатування стікерів (Stickers)**: Увімкнено / Вимкнено.
-- **Мова (Language)**: `Українська 🇺🇦` / `English 🇬🇧`.
-- **Скинути налаштування**: Повертає параметри за замовчуванням (зберігаючи мову інтерфейсу).
+- **Corners**: `None`, `Small (20px)`, `Medium (40px)`, `Large (80px)`, `Circle / Ellipse`.
+- **Chroma Key (GIF Background Removal)**: `Disabled`, `Black`, `White`.
+- **Sticker Extraction**: Enabled / Disabled.
+- **Language**: `Українська 🇺🇦` / `English 🇬🇧`.
+- **Reset Settings**: Restores default preferences while preserving interface language.
+
+---
+
+## 📖 How to Track Sticker Pack Statistics
+
+1. **Add Bot to Your Channel**:
+   - Add the bot to your statistics channel (e.g. `@MyStickerStats`) as an administrator with permissions to post and edit messages.
+2. **Add a Sticker Pack**:
+   - Send `/addpack` to the bot and follow the interactive wizard.
+   - Send a sticker from the pack or paste its link/short name.
+   - Enter or select the creation date (`📅 Today` or `DD.MM.YYYY`).
+   - Forward a post from your channel (or provide its ID/link), or choose to let the bot create a new post.
+   - Select your desired reminder schedule.
+3. **Receive Scheduled Reminders**:
+   - At the scheduled time, the bot will remind you to check your stats from `@Stickers`.
+   - If multiple packs are due at the same time, you will receive one consolidated reminder listing all packs with direct links.
+4. **Update Channel Statistics**:
+   - In `@Stickers`, run `/packstats`, select your pack, and forward the reply directly to your bot.
+   - The bot parses the metrics, updates the SQLite database, calculates deltas, and automatically edits/creates the post in your channel.
+5. **Manage Packs (`/packs`)**:
+   - Browse your packs using the 10-pack pagination grid (`⬅️`, `➡️`).
+   - Tap any pack to open its action menu to refresh the channel post or delete the pack from tracking.
