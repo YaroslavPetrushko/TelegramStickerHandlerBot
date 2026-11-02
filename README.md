@@ -24,6 +24,11 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 - **Chroma Key Background Removal**: Key out black or white solid backgrounds from GIFs that lost transparency during Telegram's upload compression.
 - **Sticker Extraction & Reformatting**: Convert existing Telegram stickers (static WebP -> transparent PNG, animated TGS, video WebM) back to customizable original files.
 - **Dual Localization**: Fully localized in **Ukrainian 🇺🇦** and **English 🇬🇧** with reactive language switching.
+- **📊 Stickerpack Channel Statistics**:
+  - **Automatic Channel Integration**: Detects bot addition to channels as admin via `MyChatMember` updates and verifies post/edit permissions.
+  - **Interactive Setup Wizard (`/addpack`)**: Configure sticker packs by sending a sticker, pack link, or short name. Supports creation date (with "Today" shortcut), channel post binding (by forwarding post, message ID, or post link, or auto-generating a new message), and reminder schedule.
+  - **@Stickers Report Parser & Sync**: Parses forwarded `/packstats` reports from `@Stickers` (or manual `/setstats`), computes deltas (diffs with `📈`/`📉`), saves historical snapshots to SQLite, and instantly updates the dedicated channel message.
+  - **Automated Background Scheduler**: Runs in the background and sends punctual reminders at chosen intervals (daily at 08:00 UTC / 10:00 UTC+2, monthly on 1st day, or custom hours) with direct links to `@Stickers`.
 - **Concurrency, DoS Protection & Resilience**:
   - **Per-User Sequential Queue (`UserMediaQueue`)**: Eliminates race conditions and guarantees FIFO order for each user's submissions.
   - **Rate Limiting & Flood Protection**: Rejects extra requests when a user's queue exceeds `MaxUserQueueLimit`.
@@ -59,7 +64,12 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
     ├── BotBackgroundService.cs # IHostedService running update loop and temp file cleanup
     ├── BotSettings.cs          # Strong-typed representation of appsettings.json
     ├── FFmpegService.cs        # FFmpeg/FFprobe execution, filters, and compression algorithms
-    ├── Localization.cs         # UA and ENG localized strings dictionary
+    ├── Localization.cs                 # UA and ENG localized strings dictionary
+    ├── StickerPackManagerService.cs    # Stickerpack setup wizard, forward handler, and post synchronizer
+    ├── StickerPackModels.cs            # Domain models and enums for channels and sticker pack stats
+    ├── StickerStatsFormatter.cs        # Format channel post messages with numbers and deltas
+    ├── StickerStatsParser.cs           # Parse @Stickers reports and channel post references
+    ├── StickerStatsSchedulerService.cs # Background hosted service sending scheduled reminders
     ├── UpdateHandler.cs        # Orchestrator routing messages, commands, and callback queries
     ├── UserMediaQueue.cs       # Thread-safe per-user sequential processing queue
     ├── UserSettings.cs         # Domain models and enums (Compression, Corners, Language)
@@ -105,6 +115,8 @@ dotnet run
 - `/settings` - Displays interactive inline keyboard menu.
 - `/stats` - Displays global bot statistics (media received, stickers created, reformatted, total volume).
 - `/cancel` - Aborts the user's currently processing and queued tasks.
+- `/packs` - Displays sticker pack & channel statistics management menu.
+- `/addpack` - Starts the interactive wizard to register a sticker pack for statistics tracking.
 
 ### Admin Commands
 - `/status` - Displays real-time server information, memory usage, active queues, and semaphore slots.

@@ -23,10 +23,12 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
 // Register FFmpeg, Settings, and Update handling services
 builder.Services.AddSingleton<FFmpegService>();
 builder.Services.AddSingleton<UserSettingsService>();
+builder.Services.AddSingleton<StickerPackManagerService>();
 builder.Services.AddSingleton<UpdateHandler>();
 
-// Register the hosted background service
+// Register the hosted background services
 builder.Services.AddHostedService<BotBackgroundService>();
+builder.Services.AddHostedService<StickerStatsSchedulerService>();
 
 var host = builder.Build();
 await host.RunAsync();
