@@ -33,7 +33,13 @@ public class BotBackgroundService : BackgroundService
 
             var receiverOptions = new ReceiverOptions
             {
-                AllowedUpdates = new[] { UpdateType.Message, UpdateType.CallbackQuery },
+                AllowedUpdates = new[]
+                {
+                    UpdateType.Message,
+                    UpdateType.CallbackQuery,
+                    UpdateType.MyChatMember,
+                    UpdateType.ChannelPost
+                },
                 DropPendingUpdates = false // Process updates that were sent when bot was offline
             };
 

@@ -5,8 +5,8 @@ public static class Localization
     private static readonly Dictionary<string, Dictionary<BotLanguage, string>> _strings = new()
     {
         { "Welcome", new() {
-            { BotLanguage.UA, "🎬 *Telegram Media Encoder Bot*\n\nЯ можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF!\n\n👉 *Як користуватися:*\n1. Надішліть мені будь-яке фото, відео або GIF анімацію.\n2. Я завантажу її, оптимізую розмір (до 512px) та заокруглю кути (якщо налаштовано).\n3. Поверну результат як готовий відеостікер!\n\n⚙️ *Налаштування:*\nВикористовуйте команду /settings для зміни мови, налаштувань стиснення відео, заокруглення кутів, ефектів та інших опцій." },
-            { BotLanguage.ENG, "🎬 *Telegram Media Encoder Bot*\n\nI can help you create video stickers (`.webm`) from photos, videos, or GIFs!\n\n👉 *How to use:*\\n1. Send me any photo, video, or GIF animation.\n2. I will download it, optimize the dimensions (to 512px), and round corners (if configured).\n3. I'll return the result as a video sticker!\n\n⚙️ *Settings:*\nUse the /settings command to change language, video compression, corner rounding, effects, and other options." }
+            { BotLanguage.UA, "🎬 *Telegram Media Encoder & Stickerpack Stats Bot*\n\nЯ можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF, а також автоматично вести та оновлювати статистику ваших стікерпаків у каналі!\n\n👉 *Як користуватися стікерами:*\n1. Надішліть будь-яке фото, відео або GIF.\n2. Бот оптимізує його та поверне готовий відеостікер!\n\n📊 *Статистика стікерпаків у каналі:*\n1. Додайте бота в адміністратори каналу статистики.\n2. Налаштуйте пак через /addpack або /packs.\n3. Пересилайте боту звіти від @Stickers — бот автоматично оновить пост у каналі!\n\n⚙️ *Налаштування:*\nВикористовуйте команду /settings для налаштувань відео, або /packs для стікерпаків." },
+            { BotLanguage.ENG, "🎬 *Telegram Media Encoder & Stickerpack Stats Bot*\n\nI can help you create video stickers (`.webm`) from photos, videos, or GIFs, and automatically track and update sticker pack statistics in your channel!\n\n👉 *How to create stickers:*\n1. Send any photo, video, or GIF.\n2. The bot optimizes it and returns a video sticker!\n\n📊 *Sticker Pack Channel Statistics:*\n1. Add the bot as an administrator to your stats channel.\n2. Configure your pack via /addpack or /packs.\n3. Forward reports from @Stickers — the bot will update your channel post automatically!\n\n⚙️ *Settings:*\nUse /settings for video options, or /packs for sticker pack management." }
         }},
         { "FallbackPrompt", new() {
             { BotLanguage.UA, "👋 Надішліть мені фото, відео, GIF або стікер, і я реформатую його у відеостікер WebM! Ви також можете змінити налаштування за допомогою /settings." },
@@ -61,6 +61,7 @@ public static class Localization
         { "BtnEffects", new() { { BotLanguage.UA, "✨ Ефекти" }, { BotLanguage.ENG, "✨ Effects" } } },
         { "BtnReformat", new() { { BotLanguage.UA, "🩹 Реформатування" }, { BotLanguage.ENG, "🩹 Reformatting" } } },
         { "BtnLanguage", new() { { BotLanguage.UA, "🌐 Мова / Language" }, { BotLanguage.ENG, "🌐 Language / Мова" } } },
+        { "BtnPacksChannel", new() { { BotLanguage.UA, "📊 Канал та стікерпаки" }, { BotLanguage.ENG, "📊 Channel & Packs" } } },
         { "BtnResetDefaults", new() { { BotLanguage.UA, "🔄 Скинути налаштування" }, { BotLanguage.ENG, "🔄 Reset Settings" } } },
         { "ResetSuccessAlert", new() { { BotLanguage.UA, "✅ Налаштування скинуто до стандартних!" }, { BotLanguage.ENG, "✅ Settings have been reset to defaults!" } } },
         { "BtnClose", new() { { BotLanguage.UA, "❌ Закрити" }, { BotLanguage.ENG, "❌ Close" } } },

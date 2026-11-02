@@ -1,0 +1,717 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using Microsoft.Extensions.Logging;
+using Telegram.Bot;
+using Telegram.Bot.Exceptions;
+using Telegram.Bot.Types;
+using Telegram.Bot.Types.Enums;
+using Telegram.Bot.Types.ReplyMarkups;
+
+namespace TelegramHandlerBot.Services;
+
+public class AddPackSession
+{
+    public long UserId { get; set; }
+    public long? ChannelId { get; set; }
+    public string? ShortName { get; set; }
+    public string? Title { get; set; }
+    public DateTime? CreatedDate { get; set; }
+    public int? ChannelMessageId { get; set; }
+    public int Step { get; set; } = 1; // 1: pack name/sticker, 2: created date, 3: channel post ref, 4: update frequency
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class StickerPackManagerService
+{
+    private readonly ITelegramBotClient _bot;
+    private readonly UserSettingsService _userSettingsService;
+    private readonly ILogger<StickerPackManagerService> _logger;
+    private readonly ConcurrentDictionary<long, AddPackSession> _sessions = new();
+
+    public StickerPackManagerService(
+        ITelegramBotClient bot,
+        UserSettingsService userSettingsService,
+        ILogger<StickerPackManagerService> logger)
+    {
+        _bot = bot;
+        _userSettingsService = userSettingsService;
+        _logger = logger;
+    }
+
+    public async Task HandleMyChatMemberAsync(ChatMemberUpdated myChatMember, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (myChatMember.Chat.Type != ChatType.Channel) return;
+
+            var channelId = myChatMember.Chat.Id;
+            var channelTitle = myChatMember.Chat.Title ?? "Channel";
+            var fromUser = myChatMember.From;
+            var newMember = myChatMember.NewChatMember;
+
+            if (newMember is ChatMemberAdministrator admin)
+            {
+                var canPost = admin.CanPostMessages;
+                var canEdit = admin.CanEditMessages;
+
+                _logger.LogInformation("Bot chat member updated in channel {ChannelTitle} ({ChannelId}): Post={CanPost}, Edit={CanEdit}",
+                    channelTitle, channelId, canPost, canEdit);
+
+                if (fromUser != null && fromUser.Id > 0)
+                {
+                    var userSettings = _userSettingsService.GetSettings(fromUser.Id);
+                    if (canPost && canEdit)
+                    {
+                        var config = new UserChannelConfig
+                        {
+                            UserId = fromUser.Id,
+                            ChannelId = channelId,
+                            ChannelTitle = channelTitle,
+                            IsActive = true,
+                            CreatedAtUtc = DateTime.UtcNow
+                        };
+                        _userSettingsService.UpsertUserChannel(config);
+
+                        var successText = userSettings.Language == BotLanguage.UA
+                            ? $"🎉 Канал *{channelTitle}* успішно підключено!\n\n" +
+                              $"Бот має всі необхідні права адміністратора (публікація та редагування повідомлень).\n" +
+                              $"Тепер ви можете додавати стікерпаки для відстеження командою /addpack або в меню /packs."
+                            : $"🎉 Channel *{channelTitle}* successfully linked!\n\n" +
+                              $"Bot has administrator permissions (post and edit messages).\n" +
+                              $"You can now configure stickerpack tracking via /addpack or /packs.";
+
+                        await _bot.SendMessage(
+                            fromUser.Id,
+                            successText,
+                            ParseMode.Markdown,
+                            cancellationToken: cancellationToken
+                        );
+                    }
+                    else
+                    {
+                        var warnText = userSettings.Language == BotLanguage.UA
+                            ? $"⚠️ Бота додано до каналу *{channelTitle}*, але бракує важливих прав адміністратора:\n" +
+                              $"• Публікація повідомлень: {(canPost ? "✅" : "❌")}\n" +
+                              $"• Редагування повідомлень: {(canEdit ? "✅" : "❌")}\n\n" +
+                              $"Будь ласка, надайте ці права, щоб бот міг публікувати та оновлювати статистику."
+                            : $"⚠️ Bot added to channel *{channelTitle}*, but lacks required administrator permissions:\n" +
+                              $"• Post messages: {(canPost ? "✅" : "❌")}\n" +
+                              $"• Edit messages: {(canEdit ? "✅" : "❌")}\n\n" +
+                              $"Please grant these permissions so the bot can publish and update stats.";
+
+                        await _bot.SendMessage(
+                            fromUser.Id,
+                            warnText,
+                            ParseMode.Markdown,
+                            cancellationToken: cancellationToken
+                        );
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error handling MyChatMember update.");
+        }
+    }
+
+    public async Task StartAddPackWizardAsync(long chatId, long userId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        var userChannel = _userSettingsService.GetUserChannel(userId);
+
+        if (userChannel == null || !userChannel.IsActive)
+        {
+            var noChannelText = settings.Language == BotLanguage.UA
+                ? "⚠️ *Канал статистики ще не підключено!*\n\n" +
+                  "Будь ласка, спочатку додайте цього бота до свого каналу як адміністратора з правами *Публікація* та *Редагування повідомлень*.\n" +
+                  "Після додавання бот автоматично надішле вам підтвердження сюди."
+                : "⚠️ *Statistics channel is not linked yet!*\n\n" +
+                  "Please first add this bot to your channel as an administrator with *Post messages* and *Edit messages* rights.\n" +
+                  "After adding, the bot will automatically notify you here.";
+
+            await _bot.SendMessage(chatId, noChannelText, ParseMode.Markdown, cancellationToken: cancellationToken);
+            return;
+        }
+
+        var session = new AddPackSession
+        {
+            UserId = userId,
+            ChannelId = userChannel.ChannelId,
+            Step = 1
+        };
+        _sessions[userId] = session;
+
+        var promptText = settings.Language == BotLanguage.UA
+            ? "📦 *Крок 1 з 4: Вибір стікерпака*\n\n" +
+              "Надішліть мені будь-який стікер із вашого паку або текстове посилання вигляду `https://t.me/addstickers/YourPackName` (або просто назву паку):"
+            : "📦 *Step 1 of 4: Select Sticker Pack*\n\n" +
+              "Send me any sticker from your pack, or a link like `https://t.me/addstickers/YourPackName` (or just the pack name):";
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[] { InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "❌ Скасувати" : "❌ Cancel", "addpack_cancel") }
+        });
+
+        await _bot.SendMessage(chatId, promptText, ParseMode.Markdown, replyMarkup: keyboard, cancellationToken: cancellationToken);
+    }
+
+    public async Task<bool> HandleAddPackInputAsync(Message message, CancellationToken cancellationToken)
+    {
+        var userId = message.From?.Id ?? 0;
+        if (userId <= 0 || !_sessions.TryGetValue(userId, out var session))
+        {
+            return false;
+        }
+
+        // Cleanup expired session (> 15 min)
+        if ((DateTime.UtcNow - session.CreatedAt).TotalMinutes > 15)
+        {
+            _sessions.TryRemove(userId, out _);
+            return false;
+        }
+
+        var settings = _userSettingsService.GetSettings(userId);
+
+        if (session.Step == 1)
+        {
+            var shortName = StickerStatsParser.ExtractShortName(message);
+            if (string.IsNullOrWhiteSpace(shortName))
+            {
+                var errorText = settings.Language == BotLanguage.UA
+                    ? "❌ Не вдалося розпізнати стікерпак. Будь ласка, надішліть стікер або дійсне посилання `t.me/addstickers/...`"
+                    : "❌ Could not recognize sticker pack. Please send a sticker or a valid link `t.me/addstickers/...`";
+                await _bot.SendMessage(message.Chat.Id, errorText, cancellationToken: cancellationToken);
+                return true;
+            }
+
+            try
+            {
+                var stickerSet = await _bot.GetStickerSet(shortName, cancellationToken);
+                session.ShortName = stickerSet.Name;
+                session.Title = stickerSet.Title;
+                session.Step = 2;
+
+                var promptDate = settings.Language == BotLanguage.UA
+                    ? $"✅ Знайдено стікерпак: *{session.Title}* (`{session.ShortName}`)\n\n" +
+                      "📅 *Крок 2 з 4: Дата створення паку*\n" +
+                      "Вкажіть дату створення у форматі `дд.мм.рррр` (наприклад, `24.06.2024`) або натисніть кнопку *Сьогодні*:"
+                    : $"✅ Found sticker pack: *{session.Title}* (`{session.ShortName}`)\n\n" +
+                      "📅 *Step 2 of 4: Pack Creation Date*\n" +
+                      "Enter the creation date in `dd.MM.yyyy` format (e.g. `24.06.2024`) or click *Today*:";
+
+                var keyboard = new InlineKeyboardMarkup(new[]
+                {
+                    new[] { InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "📅 Сьогодні" : "📅 Today", "addpack_date_today") },
+                    new[] { InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "❌ Скасувати" : "❌ Cancel", "addpack_cancel") }
+                });
+
+                await _bot.SendMessage(message.Chat.Id, promptDate, ParseMode.Markdown, replyMarkup: keyboard, cancellationToken: cancellationToken);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to get sticker set {ShortName}", shortName);
+                var notFoundText = settings.Language == BotLanguage.UA
+                    ? $"❌ Стікерпак `{shortName}` не знайдено в Telegram. Перевірте правильність назви або надішліть стікер напряму."
+                    : $"❌ Sticker pack `{shortName}` was not found in Telegram. Check the name or send a sticker directly.";
+                await _bot.SendMessage(message.Chat.Id, notFoundText, ParseMode.Markdown, cancellationToken: cancellationToken);
+                return true;
+            }
+        }
+        else if (session.Step == 2)
+        {
+            var text = (message.Text ?? string.Empty).Trim();
+            if (DateTime.TryParseExact(text, new[] { "dd.MM.yyyy", "dd/MM/yyyy", "yyyy-MM-dd" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate))
+            {
+                session.CreatedDate = parsedDate;
+                await AdvanceToStep3Async(message.Chat.Id, session, settings, cancellationToken);
+                return true;
+            }
+
+            var invalidDateText = settings.Language == BotLanguage.UA
+                ? "❌ Невірний формат дати. Введіть дату у форматі `дд.мм.рррр` (наприклад, `15.05.2024`) або скористайтеся кнопкою *Сьогодні*:"
+                : "❌ Invalid date format. Enter in `dd.MM.yyyy` format (e.g. `15.05.2024`) or use *Today* button:";
+            await _bot.SendMessage(message.Chat.Id, invalidDateText, ParseMode.Markdown, cancellationToken: cancellationToken);
+            return true;
+        }
+        else if (session.Step == 3)
+        {
+            if (StickerStatsParser.TryParseChannelPostReference(message, out var messageId))
+            {
+                session.ChannelMessageId = messageId;
+                await AdvanceToStep4Async(message.Chat.Id, session, settings, cancellationToken);
+                return true;
+            }
+
+            var invalidPostText = settings.Language == BotLanguage.UA
+                ? "❌ Не вдалося розпізнати повідомлення. Перешліть пост із каналу, надішліть його Message ID, або натисніть кнопку *🆕 Створити новий пост*:"
+                : "❌ Could not recognize channel message. Forward post from channel, send its Message ID, or click *🆕 Create new post*:";
+            await _bot.SendMessage(message.Chat.Id, invalidPostText, ParseMode.Markdown, cancellationToken: cancellationToken);
+            return true;
+        }
+
+        return false;
+    }
+
+    public async Task<bool> HandleCallbackAsync(CallbackQuery callback, CancellationToken cancellationToken)
+    {
+        var data = callback.Data ?? string.Empty;
+        var userId = callback.From.Id;
+        var chatId = callback.Message?.Chat.Id ?? userId;
+        var settings = _userSettingsService.GetSettings(userId);
+
+        if (data == "addpack_cancel")
+        {
+            _sessions.TryRemove(userId, out _);
+            await _bot.AnswerCallbackQuery(callback.Id, "Скасовано / Cancelled", cancellationToken: cancellationToken);
+            var text = settings.Language == BotLanguage.UA ? "❌ Додавання стікерпака скасовано." : "❌ Adding sticker pack cancelled.";
+            if (callback.Message != null)
+            {
+                await _bot.EditMessageText(chatId, callback.Message.Id, text, cancellationToken: cancellationToken);
+            }
+            return true;
+        }
+
+        if (data == "addpack_date_today")
+        {
+            if (_sessions.TryGetValue(userId, out var session) && session.Step == 2)
+            {
+                session.CreatedDate = DateTime.UtcNow.Date;
+                await _bot.AnswerCallbackQuery(callback.Id, "Встановлено дату / Date set", cancellationToken: cancellationToken);
+                await AdvanceToStep3Async(chatId, session, settings, cancellationToken);
+                return true;
+            }
+        }
+
+        if (data == "addpack_post_new")
+        {
+            if (_sessions.TryGetValue(userId, out var session) && session.Step == 3)
+            {
+                session.ChannelMessageId = null; // Will create new post
+                await _bot.AnswerCallbackQuery(callback.Id, "Новий пост / New post", cancellationToken: cancellationToken);
+                await AdvanceToStep4Async(chatId, session, settings, cancellationToken);
+                return true;
+            }
+        }
+
+        if (data.StartsWith("addpack_freq:"))
+        {
+            if (_sessions.TryGetValue(userId, out var session) && session.Step == 4)
+            {
+                var freqCode = data.Substring("addpack_freq:".Length);
+                var interval = freqCode switch
+                {
+                    "daily" => StatsUpdateInterval.Daily,
+                    "monthly" => StatsUpdateInterval.MonthlyFirstDay,
+                    "custom12" => StatsUpdateInterval.CustomHours,
+                    "manual" => StatsUpdateInterval.Manual,
+                    _ => StatsUpdateInterval.Daily
+                };
+                var customHours = freqCode == "custom12" ? 12 : 24;
+
+                var nextReminder = CalculateNextReminder(interval, customHours);
+
+                var pack = new TrackedStickerPack
+                {
+                    OwnerUserId = session.UserId,
+                    ShortName = session.ShortName!,
+                    Title = session.Title!,
+                    CreatedDate = session.CreatedDate ?? DateTime.UtcNow.Date,
+                    ChannelId = session.ChannelId,
+                    ChannelMessageId = session.ChannelMessageId,
+                    UpdateInterval = interval,
+                    CustomIntervalHours = customHours,
+                    NextReminderUtc = nextReminder
+                };
+
+                var packId = _userSettingsService.UpsertStickerPack(pack);
+                pack.Id = packId;
+                _sessions.TryRemove(userId, out _);
+
+                await _bot.AnswerCallbackQuery(callback.Id, "Збережено / Saved", cancellationToken: cancellationToken);
+
+                // Publish or sync initial message in channel
+                var (success, msgId, error) = await PublishOrUpdateChannelPostAsync(pack, cancellationToken);
+
+                var completionText = settings.Language == BotLanguage.UA
+                    ? $"🎉 *Стікерпак успішно додано до відстеження!*\n\n" +
+                      $"• Назва: *{pack.Title}*\n" +
+                      $"• Коротке ім'я: `{pack.ShortName}`\n" +
+                      $"• Дата створення: {pack.CreatedDate:dd.MM.yyyy}\n" +
+                      $"• Частота нагадувань: {FormatIntervalName(interval, customHours, BotLanguage.UA)}\n" +
+                      $"• Пост у каналі: {(success ? $"✅ Синхронізовано (ID: {msgId})" : $"⚠️ Помилка: {error}")}\n\n" +
+                      $"👉 Коли настане час оновлення, бот надішле вам нагадування. Ви також можете в будь-який момент переслати звіт від @Stickers сюди."
+                    : $"🎉 *Sticker pack added to tracking!*\n\n" +
+                      $"• Title: *{pack.Title}*\n" +
+                      $"• Short name: `{pack.ShortName}`\n" +
+                      $"• Created date: {pack.CreatedDate:dd.MM.yyyy}\n" +
+                      $"• Reminder interval: {FormatIntervalName(interval, customHours, BotLanguage.ENG)}\n" +
+                      $"• Channel post: {(success ? $"✅ Synced (ID: {msgId})" : $"⚠️ Error: {error}")}\n\n" +
+                      $"👉 When it's time to update, the bot will remind you. You can also forward @Stickers stats here at any time.";
+
+                if (callback.Message != null)
+                {
+                    await _bot.EditMessageText(chatId, callback.Message.Id, completionText, ParseMode.Markdown, cancellationToken: cancellationToken);
+                }
+                else
+                {
+                    await _bot.SendMessage(chatId, completionText, ParseMode.Markdown, cancellationToken: cancellationToken);
+                }
+                return true;
+            }
+        }
+
+        // Packs list actions
+        if (data.StartsWith("pack_sync:"))
+        {
+            var shortName = data.Substring("pack_sync:".Length);
+            var pack = _userSettingsService.GetTrackedPack(userId, shortName);
+            if (pack != null)
+            {
+                var (success, msgId, error) = await PublishOrUpdateChannelPostAsync(pack, cancellationToken);
+                var alert = success
+                    ? (settings.Language == BotLanguage.UA ? "✅ Пост у каналі оновлено!" : "✅ Channel post updated!")
+                    : (settings.Language == BotLanguage.UA ? $"❌ Помилка: {error}" : $"❌ Error: {error}");
+                await _bot.AnswerCallbackQuery(callback.Id, alert, showAlert: true, cancellationToken: cancellationToken);
+            }
+            return true;
+        }
+
+        if (data.StartsWith("pack_delete:"))
+        {
+            var shortName = data.Substring("pack_delete:".Length);
+            _userSettingsService.DeleteTrackedPack(userId, shortName);
+            var alert = settings.Language == BotLanguage.UA ? "🗑 Стікерпак видалено з відстеження" : "🗑 Sticker pack removed from tracking";
+            await _bot.AnswerCallbackQuery(callback.Id, alert, showAlert: true, cancellationToken: cancellationToken);
+            if (callback.Message != null)
+            {
+                await SendPacksMenuAsync(chatId, userId, callback.Message.Id, cancellationToken);
+            }
+            return true;
+        }
+
+        if (data == "pack_menu_main")
+        {
+            if (callback.Message != null)
+            {
+                await SendPacksMenuAsync(chatId, userId, callback.Message.Id, cancellationToken);
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task AdvanceToStep3Async(long chatId, AddPackSession session, UserSettings settings, CancellationToken ct)
+    {
+        session.Step = 3;
+        var promptPost = settings.Language == BotLanguage.UA
+            ? "🔗 *Крок 3 з 4: Прив'язка повідомлення в каналі*\n\n" +
+              "Оберіть один із варіантів:\n" +
+              "1. Перешліть існуючий пост із каналу в цей чат\n" +
+              "2. Надішліть посилання на пост (`t.me/c/...`) або його числовий Message ID\n" +
+              "3. Або натисніть кнопку *🆕 Створити новий пост* (бот створить повідомлення автоматично):"
+            : "🔗 *Step 3 of 4: Link Channel Message*\n\n" +
+              "Choose one of the options:\n" +
+              "1. Forward existing post from channel into this chat\n" +
+              "2. Send link to post (`t.me/c/...`) or its numeric Message ID\n" +
+              "3. Or click *🆕 Create new post* (bot will post message automatically):";
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[] { InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "🆕 Створити новий пост" : "🆕 Create new post", "addpack_post_new") },
+            new[] { InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "❌ Скасувати" : "❌ Cancel", "addpack_cancel") }
+        });
+
+        await _bot.SendMessage(chatId, promptPost, ParseMode.Markdown, replyMarkup: keyboard, cancellationToken: ct);
+    }
+
+    private async Task AdvanceToStep4Async(long chatId, AddPackSession session, UserSettings settings, CancellationToken ct)
+    {
+        session.Step = 4;
+        var promptFreq = settings.Language == BotLanguage.UA
+            ? "⏱ *Крок 4 з 4: Частота нагадувань про оновлення статистики*\n\n" +
+              "Як часто бот повинен нагадувати вам про отримання свіжого звіту від @Stickers?\n" +
+              "(За замовчуванням о 10:00 за київським часом / 08:00 UTC)"
+            : "⏱ *Step 4 of 4: Statistics Reminder Frequency*\n\n" +
+              "How often should the bot remind you to fetch a fresh report from @Stickers?\n" +
+              "(Default at 08:00 UTC / 10:00 UTC+2)";
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "📅 Щомісяця (1-го числа)" : "📅 Monthly (1st day)", "addpack_freq:monthly"),
+                InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "📆 Щодня (о 10:00)" : "📆 Daily (08:00 UTC)", "addpack_freq:daily")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "⏱ Кожні 12 годин" : "⏱ Every 12 hours", "addpack_freq:custom12"),
+                InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "✋ Лише вручну" : "✋ Manual only", "addpack_freq:manual")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "❌ Скасувати" : "❌ Cancel", "addpack_cancel")
+            }
+        });
+
+        await _bot.SendMessage(chatId, promptFreq, ParseMode.Markdown, replyMarkup: keyboard, cancellationToken: ct);
+    }
+
+    /// <summary>
+    /// Processes incoming messages that could be statistics forwarded from @Stickers.
+    /// </summary>
+    public async Task<bool> HandleStickersStatsMessageAsync(Message message, CancellationToken cancellationToken)
+    {
+        var parsed = StickerStatsParser.Parse(message);
+        if (!parsed.Success)
+        {
+            return false;
+        }
+
+        var userId = message.From?.Id ?? 0;
+        if (userId <= 0) return false;
+
+        var settings = _userSettingsService.GetSettings(userId);
+        var trackedPacks = _userSettingsService.GetTrackedPacks(userId);
+
+        if (trackedPacks.Count == 0)
+        {
+            var noPacksText = settings.Language == BotLanguage.UA
+                ? "ℹ️ Я розпізнав статистику від @Stickers, але у вас ще немає зареєстрованих стікерпаків для відстеження.\nСкористайтеся командою /addpack для додавання."
+                : "ℹ️ Recognized @Stickers stats, but you have no tracked sticker packs registered yet.\nUse /addpack to register one.";
+            await _bot.SendMessage(message.Chat.Id, noPacksText, cancellationToken: cancellationToken);
+            return true;
+        }
+
+        TrackedStickerPack? matchedPack = null;
+        if (!string.IsNullOrEmpty(parsed.ShortName))
+        {
+            matchedPack = trackedPacks.FirstOrDefault(p => p.ShortName.Equals(parsed.ShortName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // If not matched by shortName, but user has exactly one pack
+        if (matchedPack == null && trackedPacks.Count == 1)
+        {
+            matchedPack = trackedPacks[0];
+        }
+
+        if (matchedPack == null)
+        {
+            var ambiguousText = settings.Language == BotLanguage.UA
+                ? $"⚠️ Отримано статистику, але не вдалося зіставити її з жодним із ваших стікерпаків ({parsed.ShortName ?? "ім'я не вказано"}).\n" +
+                  $"Перевірте список відстежуваних паків через /packs."
+                : $"⚠️ Received statistics, but could not match them to any of your packs ({parsed.ShortName ?? "unknown name"}).\n" +
+                  $"Check your tracked packs via /packs.";
+            await _bot.SendMessage(message.Chat.Id, ambiguousText, cancellationToken: cancellationToken);
+            return true;
+        }
+
+        // Compute deltas
+        var diffUsed = parsed.Used - matchedPack.AllTimeUsed;
+        var diffInstalled = parsed.Installed - matchedPack.AllTimeInstalled;
+        var diffDeleted = parsed.Deleted - matchedPack.AllTimeDeleted;
+
+        matchedPack.AllTimeUsed = parsed.Used;
+        matchedPack.AllTimeInstalled = parsed.Installed;
+        matchedPack.AllTimeDeleted = parsed.Deleted;
+        matchedPack.DiffUsed = diffUsed;
+        matchedPack.DiffInstalled = diffInstalled;
+        matchedPack.DiffDeleted = diffDeleted;
+        matchedPack.LastUpdatedUtc = DateTime.UtcNow;
+
+        _userSettingsService.UpdateStickerPackStats(
+            matchedPack.Id,
+            parsed.Used,
+            parsed.Installed,
+            parsed.Deleted,
+            diffUsed,
+            diffInstalled,
+            diffDeleted,
+            DateTime.UtcNow);
+
+        _userSettingsService.RecordStatsHistory(
+            matchedPack.Id,
+            parsed.Used,
+            parsed.Installed,
+            parsed.Deleted,
+            diffUsed,
+            diffInstalled,
+            diffDeleted);
+
+        // Update channel post
+        var (syncSuccess, msgId, syncError) = await PublishOrUpdateChannelPostAsync(matchedPack, cancellationToken);
+
+        var responseText = settings.Language == BotLanguage.UA
+            ? $"📊 *Статистику для паку «{matchedPack.Title}» оновлено!*\n\n" +
+              $"• All time used: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
+              $"• All time installed: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
+              $"• All time deleted: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
+              $"{(syncSuccess ? $"✅ Повідомлення в каналі оновлено (ID: {msgId})" : $"⚠️ Не вдалося оновити канал: {syncError}")}"
+            : $"📊 *Statistics updated for «{matchedPack.Title}»!*\n\n" +
+              $"• All time used: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
+              $"• All time installed: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
+              $"• All time deleted: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
+              $"{(syncSuccess ? $"✅ Channel post updated (ID: {msgId})" : $"⚠️ Failed to update channel: {syncError}")}";
+
+        await _bot.SendMessage(message.Chat.Id, responseText, ParseMode.Markdown, cancellationToken: cancellationToken);
+        return true;
+    }
+
+    public async Task<(bool Success, int? MessageId, string? Error)> PublishOrUpdateChannelPostAsync(
+        TrackedStickerPack pack,
+        CancellationToken cancellationToken)
+    {
+        if (!pack.ChannelId.HasValue)
+        {
+            return (false, null, "Канал не прив'язано до цього стікерпака.");
+        }
+
+        var channelId = pack.ChannelId.Value;
+        var formattedText = StickerStatsFormatter.FormatMessage(pack);
+
+        try
+        {
+            if (pack.ChannelMessageId.HasValue && pack.ChannelMessageId.Value > 0)
+            {
+                try
+                {
+                    await _bot.EditMessageText(
+                        channelId,
+                        pack.ChannelMessageId.Value,
+                        formattedText,
+                        cancellationToken: cancellationToken
+                    );
+                    _logger.LogInformation("Successfully updated post {MessageId} in channel {ChannelId} for pack {ShortName}.",
+                        pack.ChannelMessageId.Value, channelId, pack.ShortName);
+                    return (true, pack.ChannelMessageId.Value, null);
+                }
+                catch (ApiRequestException apiEx) when (apiEx.Message.Contains("message is not modified", StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogInformation("Message {MessageId} in channel {ChannelId} was already up to date.",
+                        pack.ChannelMessageId.Value, channelId);
+                    return (true, pack.ChannelMessageId.Value, null);
+                }
+                catch (ApiRequestException apiEx) when (apiEx.Message.Contains("message to edit not found", StringComparison.OrdinalIgnoreCase) ||
+                                                        apiEx.Message.Contains("message can't be edited", StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogWarning(apiEx, "Existing message {MessageId} in channel {ChannelId} could not be edited. Creating new post.",
+                        pack.ChannelMessageId.Value, channelId);
+                }
+            }
+
+            // Post new message
+            var sent = await _bot.SendMessage(
+                channelId,
+                formattedText,
+                cancellationToken: cancellationToken
+            );
+
+            pack.ChannelMessageId = sent.Id;
+            _userSettingsService.UpdateStickerPackMessageId(pack.Id, sent.Id);
+
+            _logger.LogInformation("Created new post {MessageId} in channel {ChannelId} for pack {ShortName}.",
+                sent.Id, channelId, pack.ShortName);
+            return (true, sent.Id, null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to publish or update post in channel {ChannelId} for pack {ShortName}.", channelId, pack.ShortName);
+            return (false, null, ex.Message);
+        }
+    }
+
+    public async Task SendPacksMenuAsync(long chatId, long userId, int? editMessageId, CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        var userChannel = _userSettingsService.GetUserChannel(userId);
+        var packs = _userSettingsService.GetTrackedPacks(userId);
+
+        var channelStatus = userChannel != null && userChannel.IsActive
+            ? $"✅ *{userChannel.ChannelTitle}* (`{userChannel.ChannelId}`)"
+            : (settings.Language == BotLanguage.UA ? "❌ Не підключено (додайте бота в канал)" : "❌ Not linked (add bot to channel)");
+
+        var text = settings.Language == BotLanguage.UA
+            ? $"📊 *Керування стікерпаками та каналом статистики*\n\n" +
+              $"• *Підключений канал:* {channelStatus}\n" +
+              $"• *Кількість паків:* {packs.Count}\n\n" +
+              (packs.Count > 0 ? "Оберіть стікерпак нижче для дій:" : "У вас ще немає доданих стікерпаків. Натисніть кнопку нижче, щоб додати.")
+            : $"📊 *Sticker Pack & Channel Management*\n\n" +
+              $"• *Linked Channel:* {channelStatus}\n" +
+              $"• *Tracked Packs:* {packs.Count}\n\n" +
+              (packs.Count > 0 ? "Select a pack below for actions:" : "No tracked packs yet. Click the button below to add one.");
+
+        var rows = new List<InlineKeyboardButton[]>();
+
+        foreach (var p in packs)
+        {
+            rows.Add(new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"🔄 {p.Title}", $"pack_sync:{p.ShortName}"),
+                InlineKeyboardButton.WithCallbackData($"🗑", $"pack_delete:{p.ShortName}")
+            });
+        }
+
+        rows.Add(new[]
+        {
+            InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "➕ Додати стікерпак" : "➕ Add Sticker Pack", "start_addpack")
+        });
+
+        rows.Add(new[]
+        {
+            InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "❌ Закрити" : "❌ Close", "set_close")
+        });
+
+        var keyboard = new InlineKeyboardMarkup(rows);
+
+        if (editMessageId.HasValue)
+        {
+            try
+            {
+                await _bot.EditMessageText(chatId, editMessageId.Value, text, ParseMode.Markdown, keyboard, cancellationToken: cancellationToken);
+            }
+            catch (ApiRequestException ex) when (ex.Message.Contains("message is not modified")) { }
+        }
+        else
+        {
+            await _bot.SendMessage(chatId, text, ParseMode.Markdown, replyMarkup: keyboard, cancellationToken: cancellationToken);
+        }
+    }
+
+    public static DateTime? CalculateNextReminder(StatsUpdateInterval interval, int customHours = 24, DateTime? fromUtc = null)
+    {
+        var now = fromUtc ?? DateTime.UtcNow;
+
+        return interval switch
+        {
+            StatsUpdateInterval.Daily =>
+                // 08:00 UTC (10:00 UTC+2)
+                now.Hour < 8
+                    ? new DateTime(now.Year, now.Month, now.Day, 8, 0, 0, DateTimeKind.Utc)
+                    : new DateTime(now.Year, now.Month, now.Day, 8, 0, 0, DateTimeKind.Utc).AddDays(1),
+
+            StatsUpdateInterval.MonthlyFirstDay =>
+                // 1st day of next month at 08:00 UTC
+                new DateTime(now.Year, now.Month, 1, 8, 0, 0, DateTimeKind.Utc).AddMonths(1),
+
+            StatsUpdateInterval.CustomHours =>
+                now.AddHours(customHours > 0 ? customHours : 24),
+
+            StatsUpdateInterval.Manual => null,
+            _ => null
+        };
+    }
+
+    private static string FormatIntervalName(StatsUpdateInterval interval, int customHours, BotLanguage lang)
+    {
+        return interval switch
+        {
+            StatsUpdateInterval.Daily => lang == BotLanguage.UA ? "Щодня (о 10:00)" : "Daily (08:00 UTC)",
+            StatsUpdateInterval.MonthlyFirstDay => lang == BotLanguage.UA ? "Щомісяця (1-го числа)" : "Monthly (1st day)",
+            StatsUpdateInterval.CustomHours => lang == BotLanguage.UA ? $"Кожні {customHours} год" : $"Every {customHours} hours",
+            StatsUpdateInterval.Manual => lang == BotLanguage.UA ? "Лише вручну" : "Manual only",
+            _ => "Unknown"
+        };
+    }
+}
