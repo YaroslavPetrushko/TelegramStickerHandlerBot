@@ -661,6 +661,7 @@ public class StickerPackManagerService
                         channelId,
                         pack.ChannelMessageId.Value,
                         formattedText,
+                        parseMode: ParseMode.Markdown,
                         cancellationToken: cancellationToken
                     );
                     _logger.LogInformation("Successfully updated post {MessageId} in channel {ChannelId} for pack {ShortName}.",
@@ -685,6 +686,7 @@ public class StickerPackManagerService
             var sent = await _bot.SendMessage(
                 channelId,
                 formattedText,
+                parseMode: ParseMode.Markdown,
                 cancellationToken: cancellationToken
             );
 

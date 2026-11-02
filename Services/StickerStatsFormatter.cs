@@ -34,10 +34,15 @@ public static class StickerStatsFormatter
 
     public static string FormatMessage(TrackedStickerPack pack, bool includeDeletedChartEmoji = false)
     {
+        var title = string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title;
+        // Escape brackets in title to avoid breaking markdown formatting
+        var safeTitle = title.Replace("[", "(").Replace("]", ")");
+        var packLink = $"https://t.me/addstickers/{pack.ShortName}";
+
         return
-            $"Stickerpack name: {pack.Title}\n" +
+            $"Stickerpack: [{safeTitle}]({packLink})\n" +
             $"Created - {pack.CreatedDate:dd.MM.yyyy}\n\n" +
-            $"Last stats\n" +
+            $"*Last stats*\n" +
             $"All time used: {FormatNumber(pack.AllTimeUsed)} ({FormatDiff(pack.DiffUsed, includeChartEmoji: true)})\n" +
             $"All time installed: {FormatNumber(pack.AllTimeInstalled)} ({FormatDiff(pack.DiffInstalled, includeChartEmoji: true)})\n" +
             $"All time deleted: {FormatNumber(pack.AllTimeDeleted)} ({FormatDiff(pack.DiffDeleted, includeChartEmoji: includeDeletedChartEmoji)})";

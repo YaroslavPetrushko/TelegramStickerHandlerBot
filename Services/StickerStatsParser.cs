@@ -18,35 +18,59 @@ public class ParsedStickerStats
 
 public static class StickerStatsParser
 {
-    // Match sticker pack link: t.me/addstickers/<name>
+    // Match sticker pack link: (https://telegram.me/addstickers/<name>) or (https://t.me/addstickers/<name>)
     private static readonly Regex AddStickersUrlRegex = new(
         @"(?:https?:\/\/)?(?:t\.me|telegram\.me)\/addstickers\/(?<name>[a-zA-Z0-9_]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    // Multilingual header: EN (Sticker set/pack, Stats for), UA (Набір стікерів/наліпок, Стікерпак, Статистика для), RU (Набор стикеров, Стикерпак)
-    private static readonly Regex StickerSetLineRegex = new(
-        @"(?:Sticker\s+(?:set|pack)|(?:Набір|Пак)\s+(?:стікерів|наліпок|стикеров)|Стікерпак|Стикерпак|Статистика\s+для)\s*[:\-—]?\s*(?<title>.+?)(?:\s*\((?<url>[^\)]+)\))?$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
+    // Markdown link pattern: [Title](https://.../addstickers/<name>)
+    private static readonly Regex MarkdownLinkRegex = new(
+        @"\[(?<title>[^\]]+)\]\((?:https?:\/\/)?(?:t\.me|telegram\.me)\/addstickers\/(?<name>[a-zA-Z0-9_]+)\)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    // Section for Total / All time stats:
-    // Matches "Total:", "In total:", "За весь час:", "Усього:", "Всього:", "Всего:"
+    // Header pattern for Ukrainian, English, Russian
+    // e.g. "Статистика набору наліпок [Sample](...):"
+    // e.g. "Stats for sticker set [Sample](...):"
+    private static readonly Regex HeaderPatternRegex = new(
+        @"(?:Статистика\s+(?:набору\s+)?(?:наліпок|стікерів)|Stats\s+(?:for\s+)?(?:sticker\s+)?(?:set|pack)|Sticker\s+(?:set|pack)|(?:Набір|Пак)\s+(?:стікерів|наліпок|стикеров)|Стікерпак|Стикерпак|Статистика\s+для)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Specific Total/All-time Used regex (high priority)
+    // Matches: "Усього використань: 12684", "Всього використано: 12 684", "Total usage: 12684"
+    private static readonly Regex TotalUsedRegex = new(
+        @"(?:(?:Усього|Всього|Загалом|Всего)\s+(?:використань|використано|використання|использований|использовано)|Total\s+(?:usage|used|usages))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Specific Total/All-time Installed regex (high priority)
+    // Matches: "Усього встановлень: 746", "Всього встановлено: 746", "Total installed: 746"
+    private static readonly Regex TotalInstalledRegex = new(
+        @"(?:(?:Усього|Всього|Загалом|Всего)\s+(?:встановлень|встановлено|встановлення|установок|установлено|додано|добавлено)|Total\s+(?:installed|installs))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Specific Total/All-time Removed/Deleted regex (high priority)
+    // Matches: "Усього вилучень: 29", "Усього видалено: 29", "Total removed: 29"
+    private static readonly Regex TotalRemovedRegex = new(
+        @"(?:(?:Усього|Всього|Загалом|Всего)\s+(?:вилучень|вилучено|вилучення|видалень|видалено|видалення|удалений|удалено|удаление)|Total\s+(?:removed|deleted|removals))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // General Used regex (fallback when "Total" prefix is not explicitly on the same line)
+    private static readonly Regex GeneralUsedRegex = new(
+        @"(?:^|\n)\s*(?:Використано|Використань|Використання|Использовано|Использований|Usage|Used)\s*(?:сьогодні|вчора|today|yesterday)?\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // General Installed regex (fallback)
+    private static readonly Regex GeneralInstalledRegex = new(
+        @"(?:^|\n)\s*(?:Встановлено|Встановлень|Встановлення|Додано|Установлено|Установок|Installed|Installs)\s*(?:сьогодні|вчора|today|yesterday)?\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // General Removed regex (fallback)
+    private static readonly Regex GeneralRemovedRegex = new(
+        @"(?:^|\n)\s*(?:Вилучено|Вилучень|Вилучення|Видалено|Видалень|Видалення|Удалено|Удалений|Removed|Deleted)\s*(?:сьогодні|вчора|today|yesterday)?\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Section header for "Total:" or "Усього:" as a separate line block
     private static readonly Regex TotalSectionRegex = new(
         @"(?:^|\n)\s*(?:Total|In\s+total|За\s+весь\s+час|Усього|Всього|Загалом|Всего)\s*[:\-—]?\s*\n(?<content>[\s\S]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    // Metric 1: Used / Usage (EN, UA, RU)
-    private static readonly Regex UsedRegex = new(
-        @"(?:Total\s+usage|Total\s+used|Usage|Used|(?:Усього|Всього|Загалом|Всего)?\s*(?:використано|використань|використання|использовано|использований))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    // Metric 2: Installed / Added (EN, UA, RU)
-    private static readonly Regex InstalledRegex = new(
-        @"(?:Total\s+installed|Total\s+installs|Installed|Installs|(?:Усього|Всього|Загалом|Всего)?\s*(?:встановлено|встановлень|встановлення|додано|установлено|установок|добавлено))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    // Metric 3: Removed / Deleted (EN, UA, RU)
-    private static readonly Regex RemovedRegex = new(
-        @"(?:Total\s+removed|Total\s+deleted|Removed|Deleted|(?:Усього|Всього|Загалом|Всего)?\s*(?:видалено|видалень|видалення|удалено|удалений|удаление))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     // Channel post URL: t.me/c/<channelId>/<messageId> or t.me/<channel>/<messageId>
@@ -81,25 +105,24 @@ public static class StickerStatsParser
             return true;
         }
 
-        // 3. Contains stickerpack header
-        if (StickerSetLineRegex.IsMatch(text))
+        // 3. Contains sticker header
+        if (HeaderPatternRegex.IsMatch(text))
         {
             return true;
         }
 
-        // 4. Contains sticker link and at least one metric
+        // 4. Contains sticker link and at least one metric keyword
         var hasStickerLink = AddStickersUrlRegex.IsMatch(text) || HasAddStickersEntity(message);
-        var hasUsed = UsedRegex.IsMatch(text);
-        var hasInstalled = InstalledRegex.IsMatch(text);
-        var hasRemoved = RemovedRegex.IsMatch(text);
+        var hasMetricKeyword = TotalUsedRegex.IsMatch(text) || TotalInstalledRegex.IsMatch(text) || TotalRemovedRegex.IsMatch(text) ||
+                               GeneralUsedRegex.IsMatch(text) || GeneralInstalledRegex.IsMatch(text) || GeneralRemovedRegex.IsMatch(text);
 
-        if (hasStickerLink && (hasUsed || hasInstalled || hasRemoved))
+        if (hasStickerLink && hasMetricKeyword)
         {
             return true;
         }
 
-        // 5. Contains all 3 metrics (Used, Installed, Removed) even without an explicit URL
-        if (hasUsed && hasInstalled && hasRemoved)
+        // 5. Contains the 3 specific total metrics
+        if (TotalUsedRegex.IsMatch(text) && TotalInstalledRegex.IsMatch(text) && TotalRemovedRegex.IsMatch(text))
         {
             return true;
         }
@@ -109,7 +132,7 @@ public static class StickerStatsParser
 
     /// <summary>
     /// Parses stickerpack statistics from a message (forwarded from @Stickers or manual).
-    /// Supports English, Ukrainian, and Russian variations, as well as multi-period reports.
+    /// Supports Ukrainian, English, and Russian variations, including exact @Stickers /packstats layout.
     /// </summary>
     public static ParsedStickerStats Parse(Message message)
     {
@@ -125,14 +148,19 @@ public static class StickerStatsParser
             return ParseManualSetStatsCommand(text);
         }
 
-        // 1. Extract short name from text URLs or MessageEntities
         string? shortName = null;
-        var urlMatch = AddStickersUrlRegex.Match(text);
-        if (urlMatch.Success)
+        string? title = null;
+
+        // 1. Try markdown link: [Sample](https://telegram.me/addstickers/sample)
+        var mdMatch = MarkdownLinkRegex.Match(text);
+        if (mdMatch.Success)
         {
-            shortName = urlMatch.Groups["name"].Value;
+            title = mdMatch.Groups["title"].Value.Trim();
+            shortName = mdMatch.Groups["name"].Value;
         }
-        else if (message.Entities != null)
+
+        // 2. Try entities if forwarded natively from Telegram
+        if (string.IsNullOrEmpty(shortName) && message.Entities != null)
         {
             foreach (var entity in message.Entities)
             {
@@ -142,49 +170,67 @@ public static class StickerStatsParser
                     if (entityMatch.Success)
                     {
                         shortName = entityMatch.Groups["name"].Value;
+                        if (string.IsNullOrEmpty(title) && entity.Offset >= 0 && entity.Offset + entity.Length <= text.Length)
+                        {
+                            title = text.Substring(entity.Offset, entity.Length).Trim();
+                        }
                         break;
                     }
                 }
             }
         }
 
-        // 2. Extract Title if present
-        string? title = null;
-        var setMatch = StickerSetLineRegex.Match(text);
-        if (setMatch.Success)
+        // 3. Try standard URL in text
+        if (string.IsNullOrEmpty(shortName))
         {
-            title = setMatch.Groups["title"].Value.Trim();
-            if (string.IsNullOrEmpty(shortName) && setMatch.Groups["url"].Success)
+            var urlMatch = AddStickersUrlRegex.Match(text);
+            if (urlMatch.Success)
             {
-                var fromUrl = AddStickersUrlRegex.Match(setMatch.Groups["url"].Value);
-                if (fromUrl.Success)
-                {
-                    shortName = fromUrl.Groups["name"].Value;
-                }
+                shortName = urlMatch.Groups["name"].Value;
             }
         }
 
-        // 3. Extract metrics:
-        // If message has a "Total" / "Усього" / "За весь час" section, search there first!
-        string searchScope = text;
-        var totalSectionMatch = TotalSectionRegex.Match(text);
-        if (totalSectionMatch.Success)
+        // 4. Try extracting title if still null
+        if (string.IsNullOrEmpty(title))
         {
-            searchScope = totalSectionMatch.Groups["content"].Value;
+            var titleMatch = Regex.Match(text, @"(?:Статистика\s+набору\s+наліпок|Stats\s+for\s+sticker\s+set|Sticker\s+set|Набір\s+наліпок)[:\s]+\[?(?<t>[^\]\(\:\n]+)", RegexOptions.IgnoreCase);
+            if (titleMatch.Success)
+            {
+                title = titleMatch.Groups["t"].Value.Trim();
+            }
         }
 
-        var usedMatch = GetBestMetricMatch(UsedRegex, searchScope, text);
-        var installedMatch = GetBestMetricMatch(InstalledRegex, searchScope, text);
-        var removedMatch = GetBestMetricMatch(RemovedRegex, searchScope, text);
+        // 5. Extract Total metrics with highest priority (explicit "Усього / Total")
+        var usedMatch = TotalUsedRegex.Match(text);
+        var installedMatch = TotalInstalledRegex.Match(text);
+        var removedMatch = TotalRemovedRegex.Match(text);
 
-        if (usedMatch == null || installedMatch == null || removedMatch == null)
+        // Fallback: If not matched via specific "Усього...", check if there is a separate "Total:" / "Усього:" section
+        if (!usedMatch.Success || !installedMatch.Success || !removedMatch.Success)
+        {
+            var sectionMatch = TotalSectionRegex.Match(text);
+            if (sectionMatch.Success)
+            {
+                var sectionText = sectionMatch.Groups["content"].Value;
+                if (!usedMatch.Success) usedMatch = GeneralUsedRegex.Match(sectionText);
+                if (!installedMatch.Success) installedMatch = GeneralInstalledRegex.Match(sectionText);
+                if (!removedMatch.Success) removedMatch = GeneralRemovedRegex.Match(sectionText);
+            }
+        }
+
+        // Fallback: General metrics from full text, taking the last non-today match
+        if (!usedMatch.Success) usedMatch = GetLastGeneralMatch(GeneralUsedRegex, text);
+        if (!installedMatch.Success) installedMatch = GetLastGeneralMatch(GeneralInstalledRegex, text);
+        if (!removedMatch.Success) removedMatch = GetLastGeneralMatch(GeneralRemovedRegex, text);
+
+        if (!usedMatch.Success || !installedMatch.Success || !removedMatch.Success)
         {
             return new ParsedStickerStats
             {
                 Success = false,
                 ShortName = shortName,
                 Title = title,
-                ErrorMessage = "Не вдалося розпізнати показники статистики (Використано / Встановлено / Видалено)."
+                ErrorMessage = "Не вдалося розпізнати всі три підсумкові показники (Усього використань / встановлень / вилучень)."
             };
         }
 
@@ -212,21 +258,22 @@ public static class StickerStatsParser
         };
     }
 
-    private static Match? GetBestMetricMatch(Regex regex, string sectionScope, string fullText)
+    private static Match GetLastGeneralMatch(Regex regex, string text)
     {
-        // 1. Try finding in the Total section
-        var match = regex.Match(sectionScope);
-        if (match.Success) return match;
+        var matches = regex.Matches(text);
+        if (matches.Count == 0) return Match.Empty;
 
-        // 2. If not found in section, check full text
-        var allMatches = regex.Matches(fullText);
-        if (allMatches.Count > 0)
+        // Iterate backwards and find the first match that does NOT contain "сьогодні", "вчора", "today", "yesterday"
+        for (int i = matches.Count - 1; i >= 0; i--)
         {
-            // If multiple matches (e.g. Today vs Total), the last one is typically "Total"
-            return allMatches[^1];
+            var matchValue = matches[i].Value;
+            if (!Regex.IsMatch(matchValue, @"сьогодні|вчора|today|yesterday", RegexOptions.IgnoreCase))
+            {
+                return matches[i];
+            }
         }
 
-        return null;
+        return matches[^1];
     }
 
     private static ParsedStickerStats ParseManualSetStatsCommand(string text)
@@ -271,7 +318,6 @@ public static class StickerStatsParser
 
     private static bool TryParseMetric(string raw, out long result)
     {
-        // Clean out standard spaces, non-breaking spaces, thin spaces, commas, and dots
         var cleaned = raw.Trim()
             .Replace(" ", "")
             .Replace("\u00A0", "") // Non-breaking space
