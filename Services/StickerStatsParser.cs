@@ -18,32 +18,98 @@ public class ParsedStickerStats
 
 public static class StickerStatsParser
 {
+    // Match sticker pack link: t.me/addstickers/<name>
     private static readonly Regex AddStickersUrlRegex = new(
         @"(?:https?:\/\/)?(?:t\.me|telegram\.me)\/addstickers\/(?<name>[a-zA-Z0-9_]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    private static readonly Regex UsedRegex = new(
-        @"(?:Total\s+usage|Usage|Used):\s*(?<val>[0-9\s,\.]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    private static readonly Regex InstalledRegex = new(
-        @"(?:Total\s+installed|Installed):\s*(?<val>[0-9\s,\.]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    private static readonly Regex RemovedRegex = new(
-        @"(?:Total\s+removed|Removed|Deleted):\s*(?<val>[0-9\s,\.]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
+    // Multilingual header: EN (Sticker set/pack, Stats for), UA (Набір стікерів/наліпок, Стікерпак, Статистика для), RU (Набор стикеров, Стикерпак)
     private static readonly Regex StickerSetLineRegex = new(
-        @"Sticker\s+set:\s*(?<title>.+?)(?:\s*\((?<url>[^\)]+)\))?$",
+        @"(?:Sticker\s+(?:set|pack)|(?:Набір|Пак)\s+(?:стікерів|наліпок|стикеров)|Стікерпак|Стикерпак|Статистика\s+для)\s*[:\-—]?\s*(?<title>.+?)(?:\s*\((?<url>[^\)]+)\))?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
 
+    // Section for Total / All time stats:
+    // Matches "Total:", "In total:", "За весь час:", "Усього:", "Всього:", "Всего:"
+    private static readonly Regex TotalSectionRegex = new(
+        @"(?:^|\n)\s*(?:Total|In\s+total|За\s+весь\s+час|Усього|Всього|Загалом|Всего)\s*[:\-—]?\s*\n(?<content>[\s\S]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Metric 1: Used / Usage (EN, UA, RU)
+    private static readonly Regex UsedRegex = new(
+        @"(?:Total\s+usage|Total\s+used|Usage|Used|(?:Усього|Всього|Загалом|Всего)?\s*(?:використано|використань|використання|использовано|использований))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Metric 2: Installed / Added (EN, UA, RU)
+    private static readonly Regex InstalledRegex = new(
+        @"(?:Total\s+installed|Total\s+installs|Installed|Installs|(?:Усього|Всього|Загалом|Всего)?\s*(?:встановлено|встановлень|встановлення|додано|установлено|установок|добавлено))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Metric 3: Removed / Deleted (EN, UA, RU)
+    private static readonly Regex RemovedRegex = new(
+        @"(?:Total\s+removed|Total\s+deleted|Removed|Deleted|(?:Усього|Всього|Загалом|Всего)?\s*(?:видалено|видалень|видалення|удалено|удалений|удаление))\s*[:\-—]?\s*(?<val>[0-9\s,\.\u00A0\u202F\u2009]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Channel post URL: t.me/c/<channelId>/<messageId> or t.me/<channel>/<messageId>
     private static readonly Regex ChannelPostUrlRegex = new(
         @"(?:https?:\/\/)?(?:t\.me|telegram\.me)\/(?:c\/\d+|[a-zA-Z0-9_]+)\/(?<msgId>\d+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// Parses stickerpack statistics from a forwarded @Stickers message or manual /setstats command.
+    /// Checks whether an incoming message is likely a statistics report from @Stickers,
+    /// forwarded from @Stickers, or contains a /setstats manual command.
+    /// </summary>
+    public static bool IsStickersRelatedMessage(Message message)
+    {
+        // 1. Forwarded from @Stickers bot
+        if (message.ForwardOrigin is MessageOriginUser userOrigin &&
+            userOrigin.SenderUser.Username?.Equals("Stickers", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return true;
+        }
+
+        if (message.ForwardFrom?.Username?.Equals("Stickers", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return true;
+        }
+
+        var text = (message.Text ?? message.Caption ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(text)) return false;
+
+        // 2. Contains manual /setstats command
+        if (text.StartsWith("/setstats", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // 3. Contains stickerpack header
+        if (StickerSetLineRegex.IsMatch(text))
+        {
+            return true;
+        }
+
+        // 4. Contains sticker link and at least one metric
+        var hasStickerLink = AddStickersUrlRegex.IsMatch(text) || HasAddStickersEntity(message);
+        var hasUsed = UsedRegex.IsMatch(text);
+        var hasInstalled = InstalledRegex.IsMatch(text);
+        var hasRemoved = RemovedRegex.IsMatch(text);
+
+        if (hasStickerLink && (hasUsed || hasInstalled || hasRemoved))
+        {
+            return true;
+        }
+
+        // 5. Contains all 3 metrics (Used, Installed, Removed) even without an explicit URL
+        if (hasUsed && hasInstalled && hasRemoved)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Parses stickerpack statistics from a message (forwarded from @Stickers or manual).
+    /// Supports English, Ukrainian, and Russian variations, as well as multi-period reports.
     /// </summary>
     public static ParsedStickerStats Parse(Message message)
     {
@@ -59,7 +125,7 @@ public static class StickerStatsParser
             return ParseManualSetStatsCommand(text);
         }
 
-        // 1. Try to extract short name from text URLs or MessageEntities
+        // 1. Extract short name from text URLs or MessageEntities
         string? shortName = null;
         var urlMatch = AddStickersUrlRegex.Match(text);
         if (urlMatch.Success)
@@ -82,7 +148,7 @@ public static class StickerStatsParser
             }
         }
 
-        // 2. Extract Title if present (e.g. Sticker set: My Pack ...)
+        // 2. Extract Title if present
         string? title = null;
         var setMatch = StickerSetLineRegex.Match(text);
         if (setMatch.Success)
@@ -98,19 +164,27 @@ public static class StickerStatsParser
             }
         }
 
-        // 3. Extract metrics
-        var usedMatch = UsedRegex.Match(text);
-        var installedMatch = InstalledRegex.Match(text);
-        var removedMatch = RemovedRegex.Match(text);
+        // 3. Extract metrics:
+        // If message has a "Total" / "Усього" / "За весь час" section, search there first!
+        string searchScope = text;
+        var totalSectionMatch = TotalSectionRegex.Match(text);
+        if (totalSectionMatch.Success)
+        {
+            searchScope = totalSectionMatch.Groups["content"].Value;
+        }
 
-        if (!usedMatch.Success || !installedMatch.Success || !removedMatch.Success)
+        var usedMatch = GetBestMetricMatch(UsedRegex, searchScope, text);
+        var installedMatch = GetBestMetricMatch(InstalledRegex, searchScope, text);
+        var removedMatch = GetBestMetricMatch(RemovedRegex, searchScope, text);
+
+        if (usedMatch == null || installedMatch == null || removedMatch == null)
         {
             return new ParsedStickerStats
             {
                 Success = false,
                 ShortName = shortName,
                 Title = title,
-                ErrorMessage = "Не вдалося розпізнати всі три показники (Used, Installed, Removed)."
+                ErrorMessage = "Не вдалося розпізнати показники статистики (Використано / Встановлено / Видалено)."
             };
         }
 
@@ -138,6 +212,23 @@ public static class StickerStatsParser
         };
     }
 
+    private static Match? GetBestMetricMatch(Regex regex, string sectionScope, string fullText)
+    {
+        // 1. Try finding in the Total section
+        var match = regex.Match(sectionScope);
+        if (match.Success) return match;
+
+        // 2. If not found in section, check full text
+        var allMatches = regex.Matches(fullText);
+        if (allMatches.Count > 0)
+        {
+            // If multiple matches (e.g. Today vs Total), the last one is typically "Total"
+            return allMatches[^1];
+        }
+
+        return null;
+    }
+
     private static ParsedStickerStats ParseManualSetStatsCommand(string text)
     {
         var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -157,9 +248,9 @@ public static class StickerStatsParser
             shortName = linkMatch.Groups["name"].Value;
         }
 
-        if (long.TryParse(parts[2].Replace(" ", "").Replace(",", ""), out var used) &&
-            long.TryParse(parts[3].Replace(" ", "").Replace(",", ""), out var installed) &&
-            long.TryParse(parts[4].Replace(" ", "").Replace(",", ""), out var deleted))
+        if (TryParseMetric(parts[2], out var used) &&
+            TryParseMetric(parts[3], out var installed) &&
+            TryParseMetric(parts[4], out var deleted))
         {
             return new ParsedStickerStats
             {
@@ -180,14 +271,31 @@ public static class StickerStatsParser
 
     private static bool TryParseMetric(string raw, out long result)
     {
-        // Remove spaces, non-breaking spaces, commas, points
+        // Clean out standard spaces, non-breaking spaces, thin spaces, commas, and dots
         var cleaned = raw.Trim()
             .Replace(" ", "")
-            .Replace("\u00A0", "")
+            .Replace("\u00A0", "") // Non-breaking space
+            .Replace("\u202F", "") // Narrow non-breaking space
+            .Replace("\u2009", "") // Thin space
             .Replace(",", "")
             .Replace(".", "");
 
         return long.TryParse(cleaned, NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
+    }
+
+    private static bool HasAddStickersEntity(Message message)
+    {
+        if (message.Entities == null) return false;
+        foreach (var entity in message.Entities)
+        {
+            if (entity.Type == MessageEntityType.TextLink &&
+                !string.IsNullOrEmpty(entity.Url) &&
+                AddStickersUrlRegex.IsMatch(entity.Url))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>
@@ -200,7 +308,6 @@ public static class StickerStatsParser
     {
         messageId = 0;
 
-        // 1. Check if the message is forwarded from a channel
         if (message.ForwardOrigin is MessageOriginChannel channelOrigin)
         {
             messageId = channelOrigin.MessageId;
@@ -213,14 +320,12 @@ public static class StickerStatsParser
             return false;
         }
 
-        // 2. Direct integer MessageId
         if (int.TryParse(text, out var directId) && directId > 0)
         {
             messageId = directId;
             return true;
         }
 
-        // 3. Link to channel post
         var urlMatch = ChannelPostUrlRegex.Match(text);
         if (urlMatch.Success && int.TryParse(urlMatch.Groups["msgId"].Value, out var linkId) && linkId > 0)
         {
@@ -253,7 +358,6 @@ public static class StickerStatsParser
             return match.Groups["name"].Value;
         }
 
-        // Check text links in entities
         if (message.Entities != null)
         {
             foreach (var entity in message.Entities)
@@ -269,7 +373,6 @@ public static class StickerStatsParser
             }
         }
 
-        // If user typed just alphanumeric identifier
         if (Regex.IsMatch(text, @"^[a-zA-Z0-9_]{3,64}$"))
         {
             return text;

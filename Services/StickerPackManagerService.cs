@@ -362,6 +362,26 @@ public class StickerPackManagerService
             }
         }
 
+        // Apply stats to specific pack from interactive selection
+        if (data.StartsWith("pack_apply_stats:"))
+        {
+            var parts = data.Split(':');
+            if (parts.Length >= 5 &&
+                long.TryParse(parts[1], out var packId) &&
+                long.TryParse(parts[2], out var used) &&
+                long.TryParse(parts[3], out var installed) &&
+                long.TryParse(parts[4], out var deleted))
+            {
+                var pack = _userSettingsService.GetTrackedPackById(packId);
+                if (pack != null && pack.OwnerUserId == userId)
+                {
+                    await ApplyStatsToPackAsync(pack, used, installed, deleted, chatId, callback.Message?.Id, settings, cancellationToken);
+                    await _bot.AnswerCallbackQuery(callback.Id, "Статистику застосовано / Stats applied", cancellationToken: cancellationToken);
+                }
+            }
+            return true;
+        }
+
         // Packs list actions
         if (data.StartsWith("pack_sync:"))
         {
@@ -460,12 +480,13 @@ public class StickerPackManagerService
     }
 
     /// <summary>
-    /// Processes incoming messages that could be statistics forwarded from @Stickers.
+    /// Processes incoming messages that could be statistics forwarded from @Stickers or manual reports.
+    /// Intercepts messages intended for stats so they never fall back to regular media encoding.
     /// </summary>
     public async Task<bool> HandleStickersStatsMessageAsync(Message message, CancellationToken cancellationToken)
     {
-        var parsed = StickerStatsParser.Parse(message);
-        if (!parsed.Success)
+        // Check if message is related to @Stickers or stats
+        if (!StickerStatsParser.IsStickersRelatedMessage(message))
         {
             return false;
         }
@@ -474,6 +495,22 @@ public class StickerPackManagerService
         if (userId <= 0) return false;
 
         var settings = _userSettingsService.GetSettings(userId);
+        var parsed = StickerStatsParser.Parse(message);
+
+        if (!parsed.Success)
+        {
+            var parseErrorText = settings.Language == BotLanguage.UA
+                ? $"⚠️ Розпізнано звіт статистики від @Stickers, але не вдалося отримати всі дані:\n_{parsed.ErrorMessage}_\n\n" +
+                  $"💡 *Порада:* Переконайтеся, що повідомлення містить показники використання, встановлення та видалення.\n" +
+                  $"Ви також можете оновити дані вручну командою:\n`/setstats <коротке_ім'я_паку> <використано> <встановлено> <видалено>`"
+                : $"⚠️ Recognized @Stickers statistics report, but failed to extract all metrics:\n_{parsed.ErrorMessage}_\n\n" +
+                  $"💡 *Tip:* Make sure the message contains usage, installs, and removals.\n" +
+                  $"You can also update stats manually:\n`/setstats <pack_short_name> <used> <installed> <deleted>`";
+
+            await _bot.SendMessage(message.Chat.Id, parseErrorText, ParseMode.Markdown, cancellationToken: cancellationToken);
+            return true;
+        }
+
         var trackedPacks = _userSettingsService.GetTrackedPacks(userId);
 
         if (trackedPacks.Count == 0)
@@ -499,64 +536,107 @@ public class StickerPackManagerService
 
         if (matchedPack == null)
         {
-            var ambiguousText = settings.Language == BotLanguage.UA
-                ? $"⚠️ Отримано статистику, але не вдалося зіставити її з жодним із ваших стікерпаків ({parsed.ShortName ?? "ім'я не вказано"}).\n" +
-                  $"Перевірте список відстежуваних паків через /packs."
-                : $"⚠️ Received statistics, but could not match them to any of your packs ({parsed.ShortName ?? "unknown name"}).\n" +
-                  $"Check your tracked packs via /packs.";
-            await _bot.SendMessage(message.Chat.Id, ambiguousText, cancellationToken: cancellationToken);
+            // User has multiple packs and short name was not detected: show interactive pack picker
+            var rows = trackedPacks.Select(p => new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"📊 {p.Title}",
+                    $"pack_apply_stats:{p.Id}:{parsed.Used}:{parsed.Installed}:{parsed.Deleted}")
+            }).ToList();
+
+            var promptText = settings.Language == BotLanguage.UA
+                ? $"📊 *Отримано статистику стікерпака:*\n\n" +
+                  $"• All time used: {StickerStatsFormatter.FormatNumber(parsed.Used)}\n" +
+                  $"• All time installed: {StickerStatsFormatter.FormatNumber(parsed.Installed)}\n" +
+                  $"• All time deleted: {StickerStatsFormatter.FormatNumber(parsed.Deleted)}\n\n" +
+                  $"Оберіть зі списку нижче, до якого з ваших стікерпаків застосувати ці показники:"
+                : $"📊 *Received sticker pack statistics:*\n\n" +
+                  $"• All time used: {StickerStatsFormatter.FormatNumber(parsed.Used)}\n" +
+                  $"• All time installed: {StickerStatsFormatter.FormatNumber(parsed.Installed)}\n" +
+                  $"• All time deleted: {StickerStatsFormatter.FormatNumber(parsed.Deleted)}\n\n" +
+                  $"Select which of your sticker packs to update with these metrics:";
+
+            await _bot.SendMessage(
+                message.Chat.Id,
+                promptText,
+                ParseMode.Markdown,
+                replyMarkup: new InlineKeyboardMarkup(rows),
+                cancellationToken: cancellationToken
+            );
             return true;
         }
 
-        // Compute deltas
-        var diffUsed = parsed.Used - matchedPack.AllTimeUsed;
-        var diffInstalled = parsed.Installed - matchedPack.AllTimeInstalled;
-        var diffDeleted = parsed.Deleted - matchedPack.AllTimeDeleted;
+        await ApplyStatsToPackAsync(matchedPack, parsed.Used, parsed.Installed, parsed.Deleted, message.Chat.Id, null, settings, cancellationToken);
+        return true;
+    }
 
-        matchedPack.AllTimeUsed = parsed.Used;
-        matchedPack.AllTimeInstalled = parsed.Installed;
-        matchedPack.AllTimeDeleted = parsed.Deleted;
-        matchedPack.DiffUsed = diffUsed;
-        matchedPack.DiffInstalled = diffInstalled;
-        matchedPack.DiffDeleted = diffDeleted;
-        matchedPack.LastUpdatedUtc = DateTime.UtcNow;
+    private async Task ApplyStatsToPackAsync(
+        TrackedStickerPack pack,
+        long newUsed,
+        long newInstalled,
+        long newDeleted,
+        long chatId,
+        int? editMessageId,
+        UserSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var diffUsed = newUsed - pack.AllTimeUsed;
+        var diffInstalled = newInstalled - pack.AllTimeInstalled;
+        var diffDeleted = newDeleted - pack.AllTimeDeleted;
+
+        pack.AllTimeUsed = newUsed;
+        pack.AllTimeInstalled = newInstalled;
+        pack.AllTimeDeleted = newDeleted;
+        pack.DiffUsed = diffUsed;
+        pack.DiffInstalled = diffInstalled;
+        pack.DiffDeleted = diffDeleted;
+        pack.LastUpdatedUtc = DateTime.UtcNow;
 
         _userSettingsService.UpdateStickerPackStats(
-            matchedPack.Id,
-            parsed.Used,
-            parsed.Installed,
-            parsed.Deleted,
+            pack.Id,
+            newUsed,
+            newInstalled,
+            newDeleted,
             diffUsed,
             diffInstalled,
             diffDeleted,
             DateTime.UtcNow);
 
         _userSettingsService.RecordStatsHistory(
-            matchedPack.Id,
-            parsed.Used,
-            parsed.Installed,
-            parsed.Deleted,
+            pack.Id,
+            newUsed,
+            newInstalled,
+            newDeleted,
             diffUsed,
             diffInstalled,
             diffDeleted);
 
         // Update channel post
-        var (syncSuccess, msgId, syncError) = await PublishOrUpdateChannelPostAsync(matchedPack, cancellationToken);
+        var (syncSuccess, msgId, syncError) = await PublishOrUpdateChannelPostAsync(pack, cancellationToken);
 
         var responseText = settings.Language == BotLanguage.UA
-            ? $"📊 *Статистику для паку «{matchedPack.Title}» оновлено!*\n\n" +
-              $"• All time used: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
-              $"• All time installed: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
-              $"• All time deleted: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
+            ? $"📊 *Статистику для паку «{pack.Title}» оновлено!*\n\n" +
+              $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
+              $"• All time installed: {StickerStatsFormatter.FormatNumber(pack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
+              $"• All time deleted: {StickerStatsFormatter.FormatNumber(pack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
               $"{(syncSuccess ? $"✅ Повідомлення в каналі оновлено (ID: {msgId})" : $"⚠️ Не вдалося оновити канал: {syncError}")}"
-            : $"📊 *Statistics updated for «{matchedPack.Title}»!*\n\n" +
-              $"• All time used: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
-              $"• All time installed: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
-              $"• All time deleted: {StickerStatsFormatter.FormatNumber(matchedPack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
+            : $"📊 *Statistics updated for «{pack.Title}»!*\n\n" +
+              $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
+              $"• All time installed: {StickerStatsFormatter.FormatNumber(pack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
+              $"• All time deleted: {StickerStatsFormatter.FormatNumber(pack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
               $"{(syncSuccess ? $"✅ Channel post updated (ID: {msgId})" : $"⚠️ Failed to update channel: {syncError}")}";
 
-        await _bot.SendMessage(message.Chat.Id, responseText, ParseMode.Markdown, cancellationToken: cancellationToken);
-        return true;
+        if (editMessageId.HasValue)
+        {
+            try
+            {
+                await _bot.EditMessageText(chatId, editMessageId.Value, responseText, ParseMode.Markdown, cancellationToken: cancellationToken);
+                return;
+            }
+            catch (ApiRequestException) { }
+        }
+
+        await _bot.SendMessage(chatId, responseText, ParseMode.Markdown, cancellationToken: cancellationToken);
     }
 
     public async Task<(bool Success, int? MessageId, string? Error)> PublishOrUpdateChannelPostAsync(
