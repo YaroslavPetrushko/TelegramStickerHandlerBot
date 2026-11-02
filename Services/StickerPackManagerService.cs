@@ -259,7 +259,14 @@ public class StickerPackManagerService
         var data = callback.Data ?? string.Empty;
         var userId = callback.From.Id;
         var chatId = callback.Message?.Chat.Id ?? userId;
+        var messageId = callback.Message?.Id ?? 0;
         var settings = _userSettingsService.GetSettings(userId);
+
+        if (data == "noop")
+        {
+            await _bot.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
+            return true;
+        }
 
         if (data == "addpack_cancel")
         {
@@ -382,12 +389,49 @@ public class StickerPackManagerService
             return true;
         }
 
-        // Packs list actions
+        // Pagination for packs list
+        if (data.StartsWith("pack_page:"))
+        {
+            if (int.TryParse(data.Substring("pack_page:".Length), out var targetPage))
+            {
+                await SendPacksMenuAsync(chatId, userId, messageId, cancellationToken, targetPage);
+            }
+            await _bot.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
+            return true;
+        }
+
+        // View single pack action menu
+        if (data.StartsWith("pack_view:"))
+        {
+            var parts = data.Split(':');
+            if (parts.Length >= 2 && long.TryParse(parts[1], out var pId))
+            {
+                var pageNum = parts.Length >= 3 && int.TryParse(parts[2], out var pg) ? pg : 1;
+                var pack = _userSettingsService.GetTrackedPackById(pId);
+                if (pack != null && pack.OwnerUserId == userId && messageId > 0)
+                {
+                    await SendPackActionsMenuAsync(chatId, userId, messageId, pack, pageNum, cancellationToken);
+                }
+            }
+            await _bot.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
+            return true;
+        }
+
+        // Refresh stats for a pack
         if (data.StartsWith("pack_sync:"))
         {
-            var shortName = data.Substring("pack_sync:".Length);
-            var pack = _userSettingsService.GetTrackedPack(userId, shortName);
-            if (pack != null)
+            var parts = data.Split(':');
+            TrackedStickerPack? pack = null;
+            if (parts.Length >= 2 && long.TryParse(parts[1], out var pId))
+            {
+                pack = _userSettingsService.GetTrackedPackById(pId);
+            }
+            else if (parts.Length >= 2)
+            {
+                pack = _userSettingsService.GetTrackedPack(userId, parts[1]);
+            }
+
+            if (pack != null && pack.OwnerUserId == userId)
             {
                 var (success, msgId, error) = await PublishOrUpdateChannelPostAsync(pack, cancellationToken);
                 var alert = success
@@ -398,25 +442,46 @@ public class StickerPackManagerService
             return true;
         }
 
+        // Delete pack from bot DB
         if (data.StartsWith("pack_delete:"))
         {
-            var shortName = data.Substring("pack_delete:".Length);
-            _userSettingsService.DeleteTrackedPack(userId, shortName);
-            var alert = settings.Language == BotLanguage.UA ? "🗑 Стікерпак видалено з відстеження" : "🗑 Sticker pack removed from tracking";
-            await _bot.AnswerCallbackQuery(callback.Id, alert, showAlert: true, cancellationToken: cancellationToken);
-            if (callback.Message != null)
+            var parts = data.Split(':');
+            TrackedStickerPack? pack = null;
+            var pageNum = 1;
+
+            if (parts.Length >= 2 && long.TryParse(parts[1], out var pId))
             {
-                await SendPacksMenuAsync(chatId, userId, callback.Message.Id, cancellationToken);
+                pack = _userSettingsService.GetTrackedPackById(pId);
+                if (parts.Length >= 3 && int.TryParse(parts[2], out var pg)) pageNum = pg;
+            }
+            else if (parts.Length >= 2)
+            {
+                pack = _userSettingsService.GetTrackedPack(userId, parts[1]);
+            }
+
+            if (pack != null && pack.OwnerUserId == userId)
+            {
+                _userSettingsService.DeleteTrackedPack(userId, pack.ShortName);
+                var alert = settings.Language == BotLanguage.UA
+                    ? "🗑 Стікерпак видалено з бази бота"
+                    : "🗑 Sticker pack removed from bot DB";
+                await _bot.AnswerCallbackQuery(callback.Id, alert, showAlert: true, cancellationToken: cancellationToken);
+
+                if (messageId > 0)
+                {
+                    await SendPacksMenuAsync(chatId, userId, messageId, cancellationToken, pageNum);
+                }
             }
             return true;
         }
 
         if (data == "pack_menu_main")
         {
-            if (callback.Message != null)
+            if (messageId > 0)
             {
-                await SendPacksMenuAsync(chatId, userId, callback.Message.Id, cancellationToken);
+                await SendPacksMenuAsync(chatId, userId, messageId, cancellationToken, 1);
             }
+            await _bot.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
             return true;
         }
 
@@ -501,7 +566,7 @@ public class StickerPackManagerService
         {
             var parseErrorText = settings.Language == BotLanguage.UA
                 ? $"⚠️ Розпізнано звіт статистики від @Stickers, але не вдалося отримати всі дані:\n_{parsed.ErrorMessage}_\n\n" +
-                  $"💡 *Порада:* Переконайтеся, що повідомлення містить показники використання, встановлення та видалення.\n" +
+                  $"💡 *Порада:* Переконайтеся, що повідомлення містить показники використання, встановлення та вилучення.\n" +
                   $"Ви також можете оновити дані вручну командою:\n`/setstats <коротке_ім'я_паку> <використано> <встановлено> <видалено>`"
                 : $"⚠️ Recognized @Stickers statistics report, but failed to extract all metrics:\n_{parsed.ErrorMessage}_\n\n" +
                   $"💡 *Tip:* Make sure the message contains usage, installs, and removals.\n" +
@@ -704,7 +769,15 @@ public class StickerPackManagerService
         }
     }
 
-    public async Task SendPacksMenuAsync(long chatId, long userId, int? editMessageId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Displays the paginated sticker packs list (10 packs per page: 5 rows x 2 cols).
+    /// </summary>
+    public async Task SendPacksMenuAsync(
+        long chatId,
+        long userId,
+        int? editMessageId,
+        CancellationToken cancellationToken,
+        int page = 1)
     {
         var settings = _userSettingsService.GetSettings(userId);
         var userChannel = _userSettingsService.GetUserChannel(userId);
@@ -714,27 +787,79 @@ public class StickerPackManagerService
             ? $"✅ *{userChannel.ChannelTitle}* (`{userChannel.ChannelId}`)"
             : (settings.Language == BotLanguage.UA ? "❌ Не підключено (додайте бота в канал)" : "❌ Not linked (add bot to channel)");
 
+        const int pageSize = 10; // 5 rows x 2 columns
+        var totalPages = Math.Max(1, (int)Math.Ceiling(packs.Count / (double)pageSize));
+        page = Math.Clamp(page, 1, totalPages);
+
+        var pagePacks = packs.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+
         var text = settings.Language == BotLanguage.UA
             ? $"📊 *Керування стікерпаками та каналом статистики*\n\n" +
               $"• *Підключений канал:* {channelStatus}\n" +
-              $"• *Кількість паків:* {packs.Count}\n\n" +
+              $"• *Усього паків:* {packs.Count} (Сторінка {page}/{totalPages})\n\n" +
               (packs.Count > 0 ? "Оберіть стікерпак нижче для дій:" : "У вас ще немає доданих стікерпаків. Натисніть кнопку нижче, щоб додати.")
             : $"📊 *Sticker Pack & Channel Management*\n\n" +
               $"• *Linked Channel:* {channelStatus}\n" +
-              $"• *Tracked Packs:* {packs.Count}\n\n" +
-              (packs.Count > 0 ? "Select a pack below for actions:" : "No tracked packs yet. Click the button below to add one.");
+              $"• *Total Packs:* {packs.Count} (Page {page}/{totalPages})\n\n" +
+              (packs.Count > 0 ? "Select a sticker pack below for actions:" : "No tracked packs yet. Click the button below to add one.");
 
         var rows = new List<InlineKeyboardButton[]>();
 
-        foreach (var p in packs)
+        // 2 buttons per row, up to 5 rows (10 packs per page)
+        for (int i = 0; i < pagePacks.Count; i += 2)
         {
-            rows.Add(new[]
+            var p1 = pagePacks[i];
+            var title1 = p1.Title.Length > 20 ? p1.Title[..19] + "…" : p1.Title;
+
+            if (i + 1 < pagePacks.Count)
             {
-                InlineKeyboardButton.WithCallbackData($"🔄 {p.Title}", $"pack_sync:{p.ShortName}"),
-                InlineKeyboardButton.WithCallbackData($"🗑", $"pack_delete:{p.ShortName}")
-            });
+                var p2 = pagePacks[i + 1];
+                var title2 = p2.Title.Length > 20 ? p2.Title[..19] + "…" : p2.Title;
+
+                rows.Add(new[]
+                {
+                    InlineKeyboardButton.WithCallbackData($"📦 {title1}", $"pack_view:{p1.Id}:{page}"),
+                    InlineKeyboardButton.WithCallbackData($"📦 {title2}", $"pack_view:{p2.Id}:{page}")
+                });
+            }
+            else
+            {
+                rows.Add(new[]
+                {
+                    InlineKeyboardButton.WithCallbackData($"📦 {title1}", $"pack_view:{p1.Id}:{page}")
+                });
+            }
         }
 
+        // Pagination bar (prev, current, next)
+        if (totalPages > 1)
+        {
+            var navRow = new List<InlineKeyboardButton>();
+
+            if (page > 1)
+            {
+                navRow.Add(InlineKeyboardButton.WithCallbackData("⬅️", $"pack_page:{page - 1}"));
+            }
+            else
+            {
+                navRow.Add(InlineKeyboardButton.WithCallbackData("·", "noop"));
+            }
+
+            navRow.Add(InlineKeyboardButton.WithCallbackData($"📄 {page} / {totalPages}", "noop"));
+
+            if (page < totalPages)
+            {
+                navRow.Add(InlineKeyboardButton.WithCallbackData("➡️", $"pack_page:{page + 1}"));
+            }
+            else
+            {
+                navRow.Add(InlineKeyboardButton.WithCallbackData("·", "noop"));
+            }
+
+            rows.Add(navRow.ToArray());
+        }
+
+        // Bottom action buttons
         rows.Add(new[]
         {
             InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "➕ Додати стікерпак" : "➕ Add Sticker Pack", "start_addpack")
@@ -752,13 +877,83 @@ public class StickerPackManagerService
             try
             {
                 await _bot.EditMessageText(chatId, editMessageId.Value, text, ParseMode.Markdown, keyboard, cancellationToken: cancellationToken);
+                return;
             }
-            catch (ApiRequestException ex) when (ex.Message.Contains("message is not modified")) { }
+            catch (ApiRequestException ex) when (ex.Message.Contains("message is not modified")) { return; }
+            catch (Exception) { /* fallback to send */ }
         }
-        else
+
+        await _bot.SendMessage(chatId, text, ParseMode.Markdown, replyMarkup: keyboard, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// Displays actions menu for a specific stickerpack.
+    /// </summary>
+    public async Task SendPackActionsMenuAsync(
+        long chatId,
+        long userId,
+        int messageId,
+        TrackedStickerPack pack,
+        int page,
+        CancellationToken cancellationToken)
+    {
+        var settings = _userSettingsService.GetSettings(userId);
+        var packLink = $"https://t.me/addstickers/{pack.ShortName}";
+        var safeTitle = (string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title)
+            .Replace("[", "(").Replace("]", ")");
+
+        var text = settings.Language == BotLanguage.UA
+            ? $"⚙️ *Керування стікерпаком*\n\n" +
+              $"• Назва: [{safeTitle}]({packLink})\n" +
+              $"• Коротке ім'я: `{pack.ShortName}`\n" +
+              $"• Дата створення: {pack.CreatedDate:dd.MM.yyyy}\n" +
+              $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)}\n" +
+              $"• All time installed: {StickerStatsFormatter.FormatNumber(pack.AllTimeInstalled)}\n" +
+              $"• All time deleted: {StickerStatsFormatter.FormatNumber(pack.AllTimeDeleted)}\n\n" +
+              $"❓ *Яку дію ви хочете виконати з цим стікерпаком?* ({safeTitle})"
+            : $"⚙️ *Sticker Pack Management*\n\n" +
+              $"• Title: [{safeTitle}]({packLink})\n" +
+              $"• Short name: `{pack.ShortName}`\n" +
+              $"• Created: {pack.CreatedDate:dd.MM.yyyy}\n" +
+              $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)}\n" +
+              $"• All time installed: {StickerStatsFormatter.FormatNumber(pack.AllTimeInstalled)}\n" +
+              $"• All time deleted: {StickerStatsFormatter.FormatNumber(pack.AllTimeDeleted)}\n\n" +
+              $"❓ *What action do you want to perform with this sticker pack?* ({safeTitle})";
+
+        var keyboard = new InlineKeyboardMarkup(new[]
         {
-            await _bot.SendMessage(chatId, text, ParseMode.Markdown, replyMarkup: keyboard, cancellationToken: cancellationToken);
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    settings.Language == BotLanguage.UA ? "🔄 Оновити пост у каналі (Refresh Stats)" : "🔄 Refresh Stats",
+                    $"pack_sync:{pack.Id}:{page}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    settings.Language == BotLanguage.UA ? "🗑 Видалити з бази бота (Delete from DB)" : "🗑 Delete from bot DB",
+                    $"pack_delete:{pack.Id}:{page}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    settings.Language == BotLanguage.UA ? "🔙 Назад до списку" : "🔙 Back to list",
+                    $"pack_page:{page}")
+            }
+        });
+
+        try
+        {
+            await _bot.EditMessageText(
+                chatId,
+                messageId,
+                text,
+                ParseMode.Markdown,
+                keyboard,
+                cancellationToken: cancellationToken
+            );
         }
+        catch (ApiRequestException ex) when (ex.Message.Contains("message is not modified")) { }
     }
 
     public static DateTime? CalculateNextReminder(StatsUpdateInterval interval, int customHours = 24, DateTime? fromUtc = null)
