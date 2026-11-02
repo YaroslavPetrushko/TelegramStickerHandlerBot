@@ -5,8 +5,8 @@ public static class Localization
     private static readonly Dictionary<string, Dictionary<BotLanguage, string>> _strings = new()
     {
         { "Welcome", new() {
-            { BotLanguage.UA, "🎬 *Telegram Media Encoder & Stickerpack Stats Bot*\n\nЯ можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF, а також автоматично вести та оновлювати статистику ваших стікерпаків у каналі!\n\n👉 *Як користуватися стікерами:*\n1. Надішліть будь-яке фото, відео або GIF.\n2. Бот оптимізує його та поверне готовий відеостікер!\n\n📊 *Статистика стікерпаків у каналі:*\n1. Додайте бота в адміністратори каналу статистики.\n2. Налаштуйте пак через /addpack або /packs.\n3. Пересилайте боту звіти від @Stickers — бот автоматично оновить пост у каналі!\n\n⚙️ *Налаштування:*\nВикористовуйте команду /settings для налаштувань відео, або /packs для стікерпаків." },
-            { BotLanguage.ENG, "🎬 *Telegram Media Encoder & Stickerpack Stats Bot*\n\nI can help you create video stickers (`.webm`) from photos, videos, or GIFs, and automatically track and update sticker pack statistics in your channel!\n\n👉 *How to create stickers:*\n1. Send any photo, video, or GIF.\n2. The bot optimizes it and returns a video sticker!\n\n📊 *Sticker Pack Channel Statistics:*\n1. Add the bot as an administrator to your stats channel.\n2. Configure your pack via /addpack or /packs.\n3. Forward reports from @Stickers — the bot will update your channel post automatically!\n\n⚙️ *Settings:*\nUse /settings for video options, or /packs for sticker pack management." }
+            { BotLanguage.UA, "🎬 *Telegram Media Encoder & Stickerpack Stats Bot*\n\nЯ можу допомогти вам створювати відеостікери (`.webm`) з фото, відео або GIF, а також автоматично вести та оновлювати статистику ваших стікерпаків у каналі!\n\n👉 *Як користуватися стікерами:*\n1. В особистих повідомленнях: надішліть будь-яке фото, відео або GIF.\n2. У групах: надішліть команду /sticker у відповідь на медіа!\n\n📊 *Статистика стікерпаків у каналі:*\n1. Додайте бота в адміністратори каналу статистики.\n2. Налаштуйте пак через /addpack або /packs.\n3. Пересилайте боту звіти від @Stickers — бот автоматично оновить пост у каналі!\n\n⚙️ *Налаштування:*\nВикористовуйте команду /settings для налаштувань відео, або /packs для стікерпаків." },
+            { BotLanguage.ENG, "🎬 *Telegram Media Encoder & Stickerpack Stats Bot*\n\nI can help you create video stickers (`.webm`) from photos, videos, or GIFs, and automatically track and update sticker pack statistics in your channel!\n\n👉 *How to create stickers:*\n1. In private chat: send any photo, video, or GIF.\n2. In groups: send the /sticker command as a reply to any media!\n\n📊 *Sticker Pack Channel Statistics:*\n1. Add the bot as an administrator to your stats channel.\n2. Configure your pack via /addpack or /packs.\n3. Forward reports from @Stickers — the bot will update your channel post automatically!\n\n⚙️ *Settings:*\nUse /settings for video options, or /packs for sticker pack management." }
         }},
         { "FallbackPrompt", new() {
             { BotLanguage.UA, "👋 Надішліть мені фото, відео, GIF або стікер, і я реформатую його у відеостікер WebM! Ви також можете змінити налаштування за допомогою /settings." },
@@ -24,9 +24,17 @@ public static class Localization
             { BotLanguage.UA, "⏳ Завантаження та обробка медіа... Зачекайте хвилинку." },
             { BotLanguage.ENG, "⏳ Downloading and processing media... Please wait a moment." }
         }},
-        { "QueueFull", new() {
+                { "QueueFull", new() {
             { BotLanguage.UA, "⚠️ Ви вже надіслали медіа на обробку. Будь ласка, зачекайте завершення поточної черги." },
             { BotLanguage.ENG, "⚠️ You already have media processing. Please wait for the current queue to finish." }
+        }},
+        { "StickerReplyPrompt", new() {
+            { BotLanguage.UA, "ℹ️ Надішліть команду `/sticker` у відповідь на повідомлення з медіа (фото, відео, GIF або стікер), щоб створити відеостікер з вашими налаштуваннями." },
+            { BotLanguage.ENG, "ℹ️ Send the `/sticker` command as a reply to a media message (photo, video, GIF, or sticker) to create a video sticker using your settings." }
+        }},
+        { "StickerNoMediaInReply", new() {
+            { BotLanguage.UA, "❌ У повідомленні, на яке ви відповіли, немає підтримуваного медіа (фото, відео, GIF, документ або стікер)." },
+            { BotLanguage.ENG, "❌ The replied message does not contain supported media (photo, video, GIF, document, or sticker)." }
         }},
         { "ErrorFileTooLarge", new() {
             { BotLanguage.UA, "⚠️ Файл занадто великий. Максимальний дозволений розмір файлу — 20 МБ." },

@@ -144,6 +144,7 @@ dotnet run
 
 ### User Commands
 - `/start` - Sends welcome message and usage instructions.
+- `/sticker` - Creates a video sticker from replied media in group or private chats using your individual conversion settings.
 - `/settings` - Displays interactive inline keyboard menu for media conversion.
 - `/stats` - Displays global bot statistics (media received, stickers created, reformatted, total volume).
 - `/cancel` - Aborts the user's currently processing and queued tasks.
