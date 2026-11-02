@@ -134,6 +134,57 @@ public class UserSettingsService
                 command.ExecuteNonQuery();
             }
 
+            var createStickerPackTablesSql = @"
+                CREATE TABLE IF NOT EXISTS UserChannels (
+                    UserId INTEGER PRIMARY KEY,
+                    ChannelId INTEGER NOT NULL,
+                    ChannelTitle TEXT NOT NULL,
+                    UpdateInterval INTEGER NOT NULL DEFAULT 1,
+                    CustomIntervalHours INTEGER NOT NULL DEFAULT 24,
+                    IsActive INTEGER NOT NULL DEFAULT 1,
+                    CreatedAtUtc TEXT NOT NULL,
+                    LastGlobalSyncUtc TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS TrackedStickerPacks (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    OwnerUserId INTEGER NOT NULL,
+                    ShortName TEXT NOT NULL,
+                    Title TEXT NOT NULL,
+                    CreatedDate TEXT NOT NULL,
+                    ChannelId INTEGER,
+                    ChannelMessageId INTEGER,
+                    UpdateInterval INTEGER NOT NULL DEFAULT 1,
+                    CustomIntervalHours INTEGER NOT NULL DEFAULT 24,
+                    NextReminderUtc TEXT,
+                    LastReminderSentUtc TEXT,
+                    AllTimeUsed INTEGER NOT NULL DEFAULT 0,
+                    AllTimeInstalled INTEGER NOT NULL DEFAULT 0,
+                    AllTimeDeleted INTEGER NOT NULL DEFAULT 0,
+                    DiffUsed INTEGER NOT NULL DEFAULT 0,
+                    DiffInstalled INTEGER NOT NULL DEFAULT 0,
+                    DiffDeleted INTEGER NOT NULL DEFAULT 0,
+                    LastUpdatedUtc TEXT,
+                    UNIQUE(OwnerUserId, ShortName)
+                );
+
+                CREATE TABLE IF NOT EXISTS StickerPackStatsHistory (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    PackId INTEGER NOT NULL,
+                    RecordedUtc TEXT NOT NULL,
+                    Used INTEGER NOT NULL,
+                    Installed INTEGER NOT NULL,
+                    Deleted INTEGER NOT NULL,
+                    DiffUsed INTEGER NOT NULL,
+                    DiffInstalled INTEGER NOT NULL,
+                    DiffDeleted INTEGER NOT NULL,
+                    FOREIGN KEY(PackId) REFERENCES TrackedStickerPacks(Id) ON DELETE CASCADE
+                );";
+            using (var command = new SqliteCommand(createStickerPackTablesSql, connection))
+            {
+                command.ExecuteNonQuery();
+            }
+
             _logger.LogInformation("SQLite database initialized successfully at {DbPath}.", _dbPath);
         }
         catch (Exception ex)
@@ -550,6 +601,497 @@ public class UserSettingsService
         }
 
         return result;
+    }
+
+    #endregion
+
+    #region Sticker Packs & Channels
+
+    public void UpsertUserChannel(UserChannelConfig channel)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    INSERT INTO UserChannels (UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc)
+                    VALUES ($userId, $channelId, $title, $interval, $customHours, $isActive, $createdAt, $lastSync)
+                    ON CONFLICT(UserId) DO UPDATE SET
+                        ChannelId = excluded.ChannelId,
+                        ChannelTitle = excluded.ChannelTitle,
+                        UpdateInterval = excluded.UpdateInterval,
+                        CustomIntervalHours = excluded.CustomIntervalHours,
+                        IsActive = excluded.IsActive,
+                        LastGlobalSyncUtc = excluded.LastGlobalSyncUtc;";
+
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$userId", channel.UserId);
+                command.Parameters.AddWithValue("$channelId", channel.ChannelId);
+                command.Parameters.AddWithValue("$title", channel.ChannelTitle);
+                command.Parameters.AddWithValue("$interval", (int)channel.UpdateInterval);
+                command.Parameters.AddWithValue("$customHours", channel.CustomIntervalHours);
+                command.Parameters.AddWithValue("$isActive", channel.IsActive ? 1 : 0);
+                command.Parameters.AddWithValue("$createdAt", channel.CreatedAtUtc.ToString("O"));
+                command.Parameters.AddWithValue("$lastSync", channel.LastGlobalSyncUtc.HasValue ? channel.LastGlobalSyncUtc.Value.ToString("O") : DBNull.Value);
+
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to upsert UserChannel for user {UserId}, channel {ChannelId}.", channel.UserId, channel.ChannelId);
+                throw;
+            }
+        }
+    }
+
+    public UserChannelConfig? GetUserChannel(long userId)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"SELECT UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc
+                            FROM UserChannels WHERE UserId = $userId;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$userId", userId);
+
+                using var reader = command.ExecuteReader();
+                if (reader.Read())
+                {
+                    return new UserChannelConfig
+                    {
+                        UserId = reader.GetInt64(0),
+                        ChannelId = reader.GetInt64(1),
+                        ChannelTitle = reader.GetString(2),
+                        UpdateInterval = (StatsUpdateInterval)reader.GetInt32(3),
+                        CustomIntervalHours = reader.GetInt32(4),
+                        IsActive = reader.GetInt32(5) == 1,
+                        CreatedAtUtc = DateTime.TryParse(reader.GetString(6), null, System.Globalization.DateTimeStyles.RoundtripKind, out var cDate) ? cDate : DateTime.UtcNow,
+                        LastGlobalSyncUtc = !reader.IsDBNull(7) && DateTime.TryParse(reader.GetString(7), null, System.Globalization.DateTimeStyles.RoundtripKind, out var sDate) ? sDate : null
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to get UserChannel for user {UserId}.", userId);
+            }
+            return null;
+        }
+    }
+
+    public long UpsertStickerPack(TrackedStickerPack pack)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    INSERT INTO TrackedStickerPacks (
+                        OwnerUserId, ShortName, Title, CreatedDate, ChannelId, ChannelMessageId,
+                        UpdateInterval, CustomIntervalHours, NextReminderUtc, LastReminderSentUtc,
+                        AllTimeUsed, AllTimeInstalled, AllTimeDeleted,
+                        DiffUsed, DiffInstalled, DiffDeleted, LastUpdatedUtc
+                    )
+                    VALUES (
+                        $ownerUserId, $shortName, $title, $createdDate, $channelId, $channelMessageId,
+                        $interval, $customHours, $nextReminder, $lastReminder,
+                        $used, $installed, $deleted,
+                        $diffUsed, $diffInstalled, $diffDeleted, $lastUpdated
+                    )
+                    ON CONFLICT(OwnerUserId, ShortName) DO UPDATE SET
+                        Title = excluded.Title,
+                        CreatedDate = excluded.CreatedDate,
+                        ChannelId = excluded.ChannelId,
+                        ChannelMessageId = COALESCE(excluded.ChannelMessageId, TrackedStickerPacks.ChannelMessageId),
+                        UpdateInterval = excluded.UpdateInterval,
+                        CustomIntervalHours = excluded.CustomIntervalHours,
+                        NextReminderUtc = excluded.NextReminderUtc,
+                        AllTimeUsed = excluded.AllTimeUsed,
+                        AllTimeInstalled = excluded.AllTimeInstalled,
+                        AllTimeDeleted = excluded.AllTimeDeleted,
+                        DiffUsed = excluded.DiffUsed,
+                        DiffInstalled = excluded.DiffInstalled,
+                        DiffDeleted = excluded.DiffDeleted,
+                        LastUpdatedUtc = excluded.LastUpdatedUtc
+                    RETURNING Id;";
+
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$ownerUserId", pack.OwnerUserId);
+                command.Parameters.AddWithValue("$shortName", pack.ShortName);
+                command.Parameters.AddWithValue("$title", pack.Title);
+                command.Parameters.AddWithValue("$createdDate", pack.CreatedDate.ToString("O"));
+                command.Parameters.AddWithValue("$channelId", pack.ChannelId.HasValue ? pack.ChannelId.Value : DBNull.Value);
+                command.Parameters.AddWithValue("$channelMessageId", pack.ChannelMessageId.HasValue ? pack.ChannelMessageId.Value : DBNull.Value);
+                command.Parameters.AddWithValue("$interval", (int)pack.UpdateInterval);
+                command.Parameters.AddWithValue("$customHours", pack.CustomIntervalHours);
+                command.Parameters.AddWithValue("$nextReminder", pack.NextReminderUtc.HasValue ? pack.NextReminderUtc.Value.ToString("O") : DBNull.Value);
+                command.Parameters.AddWithValue("$lastReminder", pack.LastReminderSentUtc.HasValue ? pack.LastReminderSentUtc.Value.ToString("O") : DBNull.Value);
+                command.Parameters.AddWithValue("$used", pack.AllTimeUsed);
+                command.Parameters.AddWithValue("$installed", pack.AllTimeInstalled);
+                command.Parameters.AddWithValue("$deleted", pack.AllTimeDeleted);
+                command.Parameters.AddWithValue("$diffUsed", pack.DiffUsed);
+                command.Parameters.AddWithValue("$diffInstalled", pack.DiffInstalled);
+                command.Parameters.AddWithValue("$diffDeleted", pack.DiffDeleted);
+                command.Parameters.AddWithValue("$lastUpdated", pack.LastUpdatedUtc.HasValue ? pack.LastUpdatedUtc.Value.ToString("O") : DBNull.Value);
+
+                var result = command.ExecuteScalar();
+                if (result != null && long.TryParse(result.ToString(), out var newId))
+                {
+                    pack.Id = newId;
+                    return newId;
+                }
+                return pack.Id;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to upsert TrackedStickerPack {ShortName} for user {UserId}.", pack.ShortName, pack.OwnerUserId);
+                throw;
+            }
+        }
+    }
+
+    public List<TrackedStickerPack> GetTrackedPacks(long userId)
+    {
+        var list = new List<TrackedStickerPack>();
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "SELECT * FROM TrackedStickerPacks WHERE OwnerUserId = $userId ORDER BY Id ASC;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$userId", userId);
+
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    list.Add(ReadTrackedPack(reader));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to get tracked sticker packs for user {UserId}.", userId);
+            }
+        }
+        return list;
+    }
+
+    public TrackedStickerPack? GetTrackedPack(long userId, string shortName)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "SELECT * FROM TrackedStickerPacks WHERE OwnerUserId = $userId AND LOWER(ShortName) = LOWER($shortName);";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$userId", userId);
+                command.Parameters.AddWithValue("$shortName", shortName.Trim());
+
+                using var reader = command.ExecuteReader();
+                if (reader.Read())
+                {
+                    return ReadTrackedPack(reader);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to get tracked pack {ShortName} for user {UserId}.", shortName, userId);
+            }
+            return null;
+        }
+    }
+
+    public TrackedStickerPack? GetTrackedPackById(long id)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "SELECT * FROM TrackedStickerPacks WHERE Id = $id;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$id", id);
+
+                using var reader = command.ExecuteReader();
+                if (reader.Read())
+                {
+                    return ReadTrackedPack(reader);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to get tracked pack by Id {Id}.", id);
+            }
+            return null;
+        }
+    }
+
+    public bool DeleteTrackedPack(long userId, string shortName)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "DELETE FROM TrackedStickerPacks WHERE OwnerUserId = $userId AND LOWER(ShortName) = LOWER($shortName);";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$userId", userId);
+                command.Parameters.AddWithValue("$shortName", shortName.Trim());
+
+                var rows = command.ExecuteNonQuery();
+                return rows > 0;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to delete tracked pack {ShortName} for user {UserId}.", shortName, userId);
+                return false;
+            }
+        }
+    }
+
+    public void UpdateStickerPackMessageId(long packId, int messageId)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "UPDATE TrackedStickerPacks SET ChannelMessageId = $messageId WHERE Id = $packId;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$messageId", messageId);
+                command.Parameters.AddWithValue("$packId", packId);
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to update ChannelMessageId for pack {PackId}.", packId);
+            }
+        }
+    }
+
+    public void UpdateStickerPackStats(
+        long packId,
+        long used,
+        long installed,
+        long deleted,
+        long diffUsed,
+        long diffInstalled,
+        long diffDeleted,
+        DateTime updatedUtc)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    UPDATE TrackedStickerPacks
+                    SET AllTimeUsed = $used,
+                        AllTimeInstalled = $installed,
+                        AllTimeDeleted = $deleted,
+                        DiffUsed = $diffUsed,
+                        DiffInstalled = $diffInstalled,
+                        DiffDeleted = $diffDeleted,
+                        LastUpdatedUtc = $updatedUtc
+                    WHERE Id = $packId;";
+
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$used", used);
+                command.Parameters.AddWithValue("$installed", installed);
+                command.Parameters.AddWithValue("$deleted", deleted);
+                command.Parameters.AddWithValue("$diffUsed", diffUsed);
+                command.Parameters.AddWithValue("$diffInstalled", diffInstalled);
+                command.Parameters.AddWithValue("$diffDeleted", diffDeleted);
+                command.Parameters.AddWithValue("$updatedUtc", updatedUtc.ToString("O"));
+                command.Parameters.AddWithValue("$packId", packId);
+
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to update stats for pack {PackId}.", packId);
+            }
+        }
+    }
+
+    public void RecordStatsHistory(
+        long packId,
+        long used,
+        long installed,
+        long deleted,
+        long diffUsed,
+        long diffInstalled,
+        long diffDeleted,
+        DateTime? recordedUtc = null)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    INSERT INTO StickerPackStatsHistory (PackId, RecordedUtc, Used, Installed, Deleted, DiffUsed, DiffInstalled, DiffDeleted)
+                    VALUES ($packId, $recordedUtc, $used, $installed, $deleted, $diffUsed, $diffInstalled, $diffDeleted);";
+
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$packId", packId);
+                command.Parameters.AddWithValue("$recordedUtc", (recordedUtc ?? DateTime.UtcNow).ToString("O"));
+                command.Parameters.AddWithValue("$used", used);
+                command.Parameters.AddWithValue("$installed", installed);
+                command.Parameters.AddWithValue("$deleted", deleted);
+                command.Parameters.AddWithValue("$diffUsed", diffUsed);
+                command.Parameters.AddWithValue("$diffInstalled", diffInstalled);
+                command.Parameters.AddWithValue("$diffDeleted", diffDeleted);
+
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to record stats history for pack {PackId}.", packId);
+            }
+        }
+    }
+
+    public List<TrackedStickerPack> GetDuePacksForReminder(DateTime utcNow)
+    {
+        var list = new List<TrackedStickerPack>();
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    SELECT * FROM TrackedStickerPacks
+                    WHERE UpdateInterval != 0
+                      AND NextReminderUtc IS NOT NULL
+                      AND NextReminderUtc <= $nowUtc;";
+
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$nowUtc", utcNow.ToString("O"));
+
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    list.Add(ReadTrackedPack(reader));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to query due packs for reminder.");
+            }
+        }
+        return list;
+    }
+
+    public void UpdatePackReminderSchedule(long packId, DateTime? nextReminderUtc, DateTime? lastReminderSentUtc = null)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    UPDATE TrackedStickerPacks
+                    SET NextReminderUtc = $nextReminder,
+                        LastReminderSentUtc = COALESCE($lastReminder, LastReminderSentUtc)
+                    WHERE Id = $packId;";
+
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$nextReminder", nextReminderUtc.HasValue ? nextReminderUtc.Value.ToString("O") : DBNull.Value);
+                command.Parameters.AddWithValue("$lastReminder", lastReminderSentUtc.HasValue ? lastReminderSentUtc.Value.ToString("O") : DBNull.Value);
+                command.Parameters.AddWithValue("$packId", packId);
+
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to update reminder schedule for pack {PackId}.", packId);
+            }
+        }
+    }
+
+    public void UpdatePackScheduleSettings(long packId, StatsUpdateInterval interval, int customHours, DateTime? nextReminderUtc)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    UPDATE TrackedStickerPacks
+                    SET UpdateInterval = $interval,
+                        CustomIntervalHours = $customHours,
+                        NextReminderUtc = $nextReminder
+                    WHERE Id = $packId;";
+
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$interval", (int)interval);
+                command.Parameters.AddWithValue("$customHours", customHours);
+                command.Parameters.AddWithValue("$nextReminder", nextReminderUtc.HasValue ? nextReminderUtc.Value.ToString("O") : DBNull.Value);
+                command.Parameters.AddWithValue("$packId", packId);
+
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to update schedule settings for pack {PackId}.", packId);
+            }
+        }
+    }
+
+    private static TrackedStickerPack ReadTrackedPack(SqliteDataReader reader)
+    {
+        return new TrackedStickerPack
+        {
+            Id = reader.GetInt64(reader.GetOrdinal("Id")),
+            OwnerUserId = reader.GetInt64(reader.GetOrdinal("OwnerUserId")),
+            ShortName = reader.GetString(reader.GetOrdinal("ShortName")),
+            Title = reader.GetString(reader.GetOrdinal("Title")),
+            CreatedDate = DateTime.TryParse(reader.GetString(reader.GetOrdinal("CreatedDate")), null, System.Globalization.DateTimeStyles.RoundtripKind, out var cDate) ? cDate : DateTime.UtcNow,
+            ChannelId = reader.IsDBNull(reader.GetOrdinal("ChannelId")) ? null : reader.GetInt64(reader.GetOrdinal("ChannelId")),
+            ChannelMessageId = reader.IsDBNull(reader.GetOrdinal("ChannelMessageId")) ? null : reader.GetInt32(reader.GetOrdinal("ChannelMessageId")),
+            UpdateInterval = (StatsUpdateInterval)reader.GetInt32(reader.GetOrdinal("UpdateInterval")),
+            CustomIntervalHours = reader.GetInt32(reader.GetOrdinal("CustomIntervalHours")),
+            NextReminderUtc = !reader.IsDBNull(reader.GetOrdinal("NextReminderUtc")) && DateTime.TryParse(reader.GetString(reader.GetOrdinal("NextReminderUtc")), null, System.Globalization.DateTimeStyles.RoundtripKind, out var nDate) ? nDate : null,
+            LastReminderSentUtc = !reader.IsDBNull(reader.GetOrdinal("LastReminderSentUtc")) && DateTime.TryParse(reader.GetString(reader.GetOrdinal("LastReminderSentUtc")), null, System.Globalization.DateTimeStyles.RoundtripKind, out var lDate) ? lDate : null,
+            AllTimeUsed = reader.GetInt64(reader.GetOrdinal("AllTimeUsed")),
+            AllTimeInstalled = reader.GetInt64(reader.GetOrdinal("AllTimeInstalled")),
+            AllTimeDeleted = reader.GetInt64(reader.GetOrdinal("AllTimeDeleted")),
+            DiffUsed = reader.GetInt64(reader.GetOrdinal("DiffUsed")),
+            DiffInstalled = reader.GetInt64(reader.GetOrdinal("DiffInstalled")),
+            DiffDeleted = reader.GetInt64(reader.GetOrdinal("DiffDeleted")),
+            LastUpdatedUtc = !reader.IsDBNull(reader.GetOrdinal("LastUpdatedUtc")) && DateTime.TryParse(reader.GetString(reader.GetOrdinal("LastUpdatedUtc")), null, System.Globalization.DateTimeStyles.RoundtripKind, out var uDate) ? uDate : null
+        };
     }
 
     #endregion
