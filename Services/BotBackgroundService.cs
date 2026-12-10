@@ -37,8 +37,7 @@ public class BotBackgroundService : BackgroundService
                 {
                     UpdateType.Message,
                     UpdateType.CallbackQuery,
-                    UpdateType.MyChatMember,
-                    UpdateType.ChannelPost
+                    UpdateType.MyChatMember
                 },
                 DropPendingUpdates = false // Process updates that were sent when bot was offline
             };

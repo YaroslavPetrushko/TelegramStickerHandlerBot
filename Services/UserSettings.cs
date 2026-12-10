@@ -63,4 +63,6 @@ public class UserSettings
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
     public VideoEffect Effect { get; set; } = VideoEffect.None;
     public bool IsWhitelisted { get; set; } = false;
+
+    public UserSettings Clone() => (UserSettings)MemberwiseClone();
 }

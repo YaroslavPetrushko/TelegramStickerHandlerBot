@@ -32,11 +32,39 @@ public static class StickerStatsFormatter
         return "+0";
     }
 
+    public static string EscapeMarkdown(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        return text
+            .Replace("_", "\\_")
+            .Replace("*", "\\*")
+            .Replace("`", "\\`")
+            .Replace("[", "\\[");
+    }
+
+    public static string EscapeMarkdownLinkTitle(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        return text
+            .Replace("[", "(")
+            .Replace("]", ")")
+            .Replace("_", "\\_")
+            .Replace("*", "\\*")
+            .Replace("`", "\\`");
+    }
+
     public static string FormatMessage(TrackedStickerPack pack, bool includeDeletedChartEmoji = false)
     {
         var title = string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title;
-        // Escape brackets in title to avoid breaking markdown formatting
-        var safeTitle = title.Replace("[", "(").Replace("]", ")");
+        var safeTitle = EscapeMarkdownLinkTitle(title);
         var packLink = $"https://t.me/addstickers/{pack.ShortName}";
 
         return

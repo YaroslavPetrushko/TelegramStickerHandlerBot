@@ -83,8 +83,8 @@ public class StickerStatsSchedulerService : BackgroundService
                 {
                     // Single pack reminder
                     var pack = packs[0];
-                    var safeTitle = (string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title)
-                        .Replace("[", "(").Replace("]", ")");
+                    var safeTitle = StickerStatsFormatter.EscapeMarkdownLinkTitle(
+                        string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title);
 
                     var reminderText = settings.Language == BotLanguage.UA
                         ? $"⏰ *Час оновити статистику стікерпака!*\n\n" +
@@ -133,8 +133,8 @@ public class StickerStatsSchedulerService : BackgroundService
                         for (int i = 0; i < packs.Count; i++)
                         {
                             var p = packs[i];
-                            var safeTitle = (string.IsNullOrWhiteSpace(p.Title) ? p.ShortName : p.Title)
-                                .Replace("[", "(").Replace("]", ")");
+                            var safeTitle = StickerStatsFormatter.EscapeMarkdownLinkTitle(
+                                string.IsNullOrWhiteSpace(p.Title) ? p.ShortName : p.Title);
                             sb.AppendLine($"{i + 1}. [{safeTitle}](https://t.me/addstickers/{p.ShortName}) — `{p.ShortName}`");
                         }
                         sb.AppendLine();
@@ -151,8 +151,8 @@ public class StickerStatsSchedulerService : BackgroundService
                         for (int i = 0; i < packs.Count; i++)
                         {
                             var p = packs[i];
-                            var safeTitle = (string.IsNullOrWhiteSpace(p.Title) ? p.ShortName : p.Title)
-                                .Replace("[", "(").Replace("]", ")");
+                            var safeTitle = StickerStatsFormatter.EscapeMarkdownLinkTitle(
+                                string.IsNullOrWhiteSpace(p.Title) ? p.ShortName : p.Title);
                             sb.AppendLine($"{i + 1}. [{safeTitle}](https://t.me/addstickers/{p.ShortName}) — `{p.ShortName}`");
                         }
                         sb.AppendLine();

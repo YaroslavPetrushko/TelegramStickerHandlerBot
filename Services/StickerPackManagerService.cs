@@ -49,6 +49,8 @@ public class StickerPackManagerService
             var fromUser = myChatMember.From;
             var newMember = myChatMember.NewChatMember;
 
+            var safeChannelTitle = StickerStatsFormatter.EscapeMarkdown(channelTitle);
+
             if (newMember is ChatMemberAdministrator admin)
             {
                 var canPost = admin.CanPostMessages;
@@ -57,11 +59,11 @@ public class StickerPackManagerService
                 _logger.LogInformation("Bot chat member updated in channel {ChannelTitle} ({ChannelId}): Post={CanPost}, Edit={CanEdit}",
                     channelTitle, channelId, canPost, canEdit);
 
-                if (fromUser != null && fromUser.Id > 0)
+                if (canPost && canEdit)
                 {
-                    var userSettings = _userSettingsService.GetSettings(fromUser.Id);
-                    if (canPost && canEdit)
+                    if (fromUser != null && fromUser.Id > 0)
                     {
+                        var userSettings = _userSettingsService.GetSettings(fromUser.Id);
                         var config = new UserChannelConfig
                         {
                             UserId = fromUser.Id,
@@ -73,10 +75,10 @@ public class StickerPackManagerService
                         _userSettingsService.UpsertUserChannel(config);
 
                         var successText = userSettings.Language == BotLanguage.UA
-                            ? $"🎉 Канал *{channelTitle}* успішно підключено!\n\n" +
+                            ? $"🎉 Канал *{safeChannelTitle}* успішно підключено!\n\n" +
                               $"Бот має всі необхідні права адміністратора (публікація та редагування повідомлень).\n" +
                               $"Тепер ви можете додавати стікерпаки для відстеження командою /addpack або в меню /packs."
-                            : $"🎉 Channel *{channelTitle}* successfully linked!\n\n" +
+                            : $"🎉 Channel *{safeChannelTitle}* successfully linked!\n\n" +
                               $"Bot has administrator permissions (post and edit messages).\n" +
                               $"You can now configure stickerpack tracking via /addpack or /packs.";
 
@@ -87,14 +89,20 @@ public class StickerPackManagerService
                             cancellationToken: cancellationToken
                         );
                     }
-                    else
+                }
+                else
+                {
+                    _userSettingsService.DeactivateUserChannelByChannelId(channelId);
+
+                    if (fromUser != null && fromUser.Id > 0)
                     {
+                        var userSettings = _userSettingsService.GetSettings(fromUser.Id);
                         var warnText = userSettings.Language == BotLanguage.UA
-                            ? $"⚠️ Бота додано до каналу *{channelTitle}*, але бракує важливих прав адміністратора:\n" +
+                            ? $"⚠️ Бота додано до каналу *{safeChannelTitle}*, але бракує важливих прав адміністратора:\n" +
                               $"• Публікація повідомлень: {(canPost ? "✅" : "❌")}\n" +
                               $"• Редагування повідомлень: {(canEdit ? "✅" : "❌")}\n\n" +
                               $"Будь ласка, надайте ці права, щоб бот міг публікувати та оновлювати статистику."
-                            : $"⚠️ Bot added to channel *{channelTitle}*, but lacks required administrator permissions:\n" +
+                            : $"⚠️ Bot added to channel *{safeChannelTitle}*, but lacks required administrator permissions:\n" +
                               $"• Post messages: {(canPost ? "✅" : "❌")}\n" +
                               $"• Edit messages: {(canEdit ? "✅" : "❌")}\n\n" +
                               $"Please grant these permissions so the bot can publish and update stats.";
@@ -107,6 +115,12 @@ public class StickerPackManagerService
                         );
                     }
                 }
+            }
+            else if (newMember is ChatMemberLeft or ChatMemberBanned or ChatMemberMember or ChatMemberRestricted)
+            {
+                _logger.LogInformation("Bot removed or demoted in channel {ChannelTitle} ({ChannelId}). Deactivating channel link.",
+                    channelTitle, channelId);
+                _userSettingsService.DeactivateUserChannelByChannelId(channelId);
             }
         }
         catch (Exception ex)
@@ -192,11 +206,12 @@ public class StickerPackManagerService
                 session.Title = stickerSet.Title;
                 session.Step = 2;
 
+                var safeSessionTitle = StickerStatsFormatter.EscapeMarkdown(session.Title);
                 var promptDate = settings.Language == BotLanguage.UA
-                    ? $"✅ Знайдено стікерпак: *{session.Title}* (`{session.ShortName}`)\n\n" +
+                    ? $"✅ Знайдено стікерпак: *{safeSessionTitle}* (`{session.ShortName}`)\n\n" +
                       "📅 *Крок 2 з 4: Дата створення паку*\n" +
                       "Вкажіть дату створення у форматі `дд.мм.рррр` (наприклад, `24.06.2024`) або натисніть кнопку *Сьогодні*:"
-                    : $"✅ Found sticker pack: *{session.Title}* (`{session.ShortName}`)\n\n" +
+                    : $"✅ Found sticker pack: *{safeSessionTitle}* (`{session.ShortName}`)\n\n" +
                       "📅 *Step 2 of 4: Pack Creation Date*\n" +
                       "Enter the creation date in `dd.MM.yyyy` format (e.g. `24.06.2024`) or click *Today*:";
 
@@ -289,6 +304,10 @@ public class StickerPackManagerService
                 await AdvanceToStep3Async(chatId, session, settings, cancellationToken);
                 return true;
             }
+
+            var expiredText = settings.Language == BotLanguage.UA ? "⏱ Сесія застаріла. Запустіть /addpack ще раз." : "⏱ Session expired. Run /addpack again.";
+            await _bot.AnswerCallbackQuery(callback.Id, expiredText, cancellationToken: cancellationToken);
+            return true;
         }
 
         if (data == "addpack_post_new")
@@ -300,6 +319,10 @@ public class StickerPackManagerService
                 await AdvanceToStep4Async(chatId, session, settings, cancellationToken);
                 return true;
             }
+
+            var expiredText = settings.Language == BotLanguage.UA ? "⏱ Сесія застаріла. Запустіть /addpack ще раз." : "⏱ Session expired. Run /addpack again.";
+            await _bot.AnswerCallbackQuery(callback.Id, expiredText, cancellationToken: cancellationToken);
+            return true;
         }
 
         if (data.StartsWith("addpack_freq:"))
@@ -340,21 +363,23 @@ public class StickerPackManagerService
 
                 // Publish or sync initial message in channel
                 var (success, msgId, error) = await PublishOrUpdateChannelPostAsync(pack, cancellationToken);
+                var safePackTitle = StickerStatsFormatter.EscapeMarkdown(pack.Title);
+                var safeError = StickerStatsFormatter.EscapeMarkdown(error);
 
                 var completionText = settings.Language == BotLanguage.UA
                     ? $"🎉 *Стікерпак успішно додано до відстеження!*\n\n" +
-                      $"• Назва: *{pack.Title}*\n" +
+                      $"• Назва: *{safePackTitle}*\n" +
                       $"• Коротке ім'я: `{pack.ShortName}`\n" +
                       $"• Дата створення: {pack.CreatedDate:dd.MM.yyyy}\n" +
                       $"• Частота нагадувань: {FormatIntervalName(interval, customHours, BotLanguage.UA)}\n" +
-                      $"• Пост у каналі: {(success ? $"✅ Синхронізовано (ID: {msgId})" : $"⚠️ Помилка: {error}")}\n\n" +
+                      $"• Пост у каналі: {(success ? $"✅ Синхронізовано (ID: {msgId})" : $"⚠️ Помилка: {safeError}")}\n\n" +
                       $"👉 Коли настане час оновлення, бот надішле вам нагадування. Ви також можете в будь-який момент переслати звіт від @Stickers сюди."
                     : $"🎉 *Sticker pack added to tracking!*\n\n" +
-                      $"• Title: *{pack.Title}*\n" +
+                      $"• Title: *{safePackTitle}*\n" +
                       $"• Short name: `{pack.ShortName}`\n" +
                       $"• Created date: {pack.CreatedDate:dd.MM.yyyy}\n" +
                       $"• Reminder interval: {FormatIntervalName(interval, customHours, BotLanguage.ENG)}\n" +
-                      $"• Channel post: {(success ? $"✅ Synced (ID: {msgId})" : $"⚠️ Error: {error}")}\n\n" +
+                      $"• Channel post: {(success ? $"✅ Synced (ID: {msgId})" : $"⚠️ Error: {safeError}")}\n\n" +
                       $"👉 When it's time to update, the bot will remind you. You can also forward @Stickers stats here at any time.";
 
                 if (callback.Message != null)
@@ -367,6 +392,10 @@ public class StickerPackManagerService
                 }
                 return true;
             }
+
+            var expiredText = settings.Language == BotLanguage.UA ? "⏱ Сесія застаріла. Запустіть /addpack ще раз." : "⏱ Session expired. Run /addpack again.";
+            await _bot.AnswerCallbackQuery(callback.Id, expiredText, cancellationToken: cancellationToken);
+            return true;
         }
 
         // Apply stats to specific pack from interactive selection
@@ -384,8 +413,11 @@ public class StickerPackManagerService
                 {
                     await ApplyStatsToPackAsync(pack, used, installed, deleted, chatId, callback.Message?.Id, settings, cancellationToken);
                     await _bot.AnswerCallbackQuery(callback.Id, "Статистику застосовано / Stats applied", cancellationToken: cancellationToken);
+                    return true;
                 }
             }
+
+            await _bot.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
             return true;
         }
 
@@ -439,6 +471,10 @@ public class StickerPackManagerService
                     : (settings.Language == BotLanguage.UA ? $"❌ Помилка: {error}" : $"❌ Error: {error}");
                 await _bot.AnswerCallbackQuery(callback.Id, alert, showAlert: true, cancellationToken: cancellationToken);
             }
+            else
+            {
+                await _bot.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
+            }
             return true;
         }
 
@@ -471,6 +507,10 @@ public class StickerPackManagerService
                 {
                     await SendPacksMenuAsync(chatId, userId, messageId, cancellationToken, pageNum);
                 }
+            }
+            else
+            {
+                await _bot.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
             }
             return true;
         }
@@ -564,11 +604,12 @@ public class StickerPackManagerService
 
         if (!parsed.Success)
         {
+            var safeParseError = StickerStatsFormatter.EscapeMarkdown(parsed.ErrorMessage);
             var parseErrorText = settings.Language == BotLanguage.UA
-                ? $"⚠️ Розпізнано звіт статистики від @Stickers, але не вдалося отримати всі дані:\n_{parsed.ErrorMessage}_\n\n" +
+                ? $"⚠️ Розпізнано звіт статистики від @Stickers, але не вдалося отримати всі дані:\n_{safeParseError}_\n\n" +
                   $"💡 *Порада:* Переконайтеся, що повідомлення містить показники використання, встановлення та вилучення.\n" +
                   $"Ви також можете оновити дані вручну командою:\n`/setstats <коротке_ім'я_паку> <використано> <встановлено> <видалено>`"
-                : $"⚠️ Recognized @Stickers statistics report, but failed to extract all metrics:\n_{parsed.ErrorMessage}_\n\n" +
+                : $"⚠️ Recognized @Stickers statistics report, but failed to extract all metrics:\n_{safeParseError}_\n\n" +
                   $"💡 *Tip:* Make sure the message contains usage, installs, and removals.\n" +
                   $"You can also update stats manually:\n`/setstats <pack_short_name> <used> <installed> <deleted>`";
 
@@ -678,18 +719,20 @@ public class StickerPackManagerService
 
         // Update channel post
         var (syncSuccess, msgId, syncError) = await PublishOrUpdateChannelPostAsync(pack, cancellationToken);
+        var safePackTitle = StickerStatsFormatter.EscapeMarkdown(pack.Title);
+        var safeSyncError = StickerStatsFormatter.EscapeMarkdown(syncError);
 
         var responseText = settings.Language == BotLanguage.UA
-            ? $"📊 *Статистику для паку «{pack.Title}» оновлено!*\n\n" +
+            ? $"📊 *Статистику для паку «{safePackTitle}» оновлено!*\n\n" +
               $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
               $"• All time installed: {StickerStatsFormatter.FormatNumber(pack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
               $"• All time deleted: {StickerStatsFormatter.FormatNumber(pack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
-              $"{(syncSuccess ? $"✅ Повідомлення в каналі оновлено (ID: {msgId})" : $"⚠️ Не вдалося оновити канал: {syncError}")}"
-            : $"📊 *Statistics updated for «{pack.Title}»!*\n\n" +
+              $"{(syncSuccess ? $"✅ Повідомлення в каналі оновлено (ID: {msgId})" : $"⚠️ Не вдалося оновити канал: {safeSyncError}")}"
+            : $"📊 *Statistics updated for «{safePackTitle}»!*\n\n" +
               $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)} ({StickerStatsFormatter.FormatDiff(diffUsed)})\n" +
               $"• All time installed: {StickerStatsFormatter.FormatNumber(pack.AllTimeInstalled)} ({StickerStatsFormatter.FormatDiff(diffInstalled)})\n" +
               $"• All time deleted: {StickerStatsFormatter.FormatNumber(pack.AllTimeDeleted)} ({StickerStatsFormatter.FormatDiff(diffDeleted, false)})\n\n" +
-              $"{(syncSuccess ? $"✅ Channel post updated (ID: {msgId})" : $"⚠️ Failed to update channel: {syncError}")}";
+              $"{(syncSuccess ? $"✅ Channel post updated (ID: {msgId})" : $"⚠️ Failed to update channel: {safeSyncError}")}";
 
         if (editMessageId.HasValue)
         {
@@ -784,7 +827,7 @@ public class StickerPackManagerService
         var packs = _userSettingsService.GetTrackedPacks(userId);
 
         var channelStatus = userChannel != null && userChannel.IsActive
-            ? $"✅ *{userChannel.ChannelTitle}* (`{userChannel.ChannelId}`)"
+            ? $"✅ *{StickerStatsFormatter.EscapeMarkdown(userChannel.ChannelTitle)}* (`{userChannel.ChannelId}`)"
             : (settings.Language == BotLanguage.UA ? "❌ Не підключено (додайте бота в канал)" : "❌ Not linked (add bot to channel)");
 
         const int pageSize = 10; // 5 rows x 2 columns
@@ -867,7 +910,7 @@ public class StickerPackManagerService
 
         rows.Add(new[]
         {
-            InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "❌ Закрити" : "❌ Close", "set_close")
+            InlineKeyboardButton.WithCallbackData(settings.Language == BotLanguage.UA ? "❌ Закрити" : "❌ Close", $"set_close:{userId}")
         });
 
         var keyboard = new InlineKeyboardMarkup(rows);
@@ -899,12 +942,13 @@ public class StickerPackManagerService
     {
         var settings = _userSettingsService.GetSettings(userId);
         var packLink = $"https://t.me/addstickers/{pack.ShortName}";
-        var safeTitle = (string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title)
-            .Replace("[", "(").Replace("]", ")");
+        var rawTitle = string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title;
+        var safeLinkTitle = StickerStatsFormatter.EscapeMarkdownLinkTitle(rawTitle);
+        var safeTitle = StickerStatsFormatter.EscapeMarkdown(rawTitle);
 
         var text = settings.Language == BotLanguage.UA
             ? $"⚙️ *Керування стікерпаком*\n\n" +
-              $"• Назва: [{safeTitle}]({packLink})\n" +
+              $"• Назва: [{safeLinkTitle}]({packLink})\n" +
               $"• Коротке ім'я: `{pack.ShortName}`\n" +
               $"• Дата створення: {pack.CreatedDate:dd.MM.yyyy}\n" +
               $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)}\n" +
@@ -912,7 +956,7 @@ public class StickerPackManagerService
               $"• All time deleted: {StickerStatsFormatter.FormatNumber(pack.AllTimeDeleted)}\n\n" +
               $"❓ *Яку дію ви хочете виконати з цим стікерпаком?* ({safeTitle})"
             : $"⚙️ *Sticker Pack Management*\n\n" +
-              $"• Title: [{safeTitle}]({packLink})\n" +
+              $"• Title: [{safeLinkTitle}]({packLink})\n" +
               $"• Short name: `{pack.ShortName}`\n" +
               $"• Created: {pack.CreatedDate:dd.MM.yyyy}\n" +
               $"• All time used: {StickerStatsFormatter.FormatNumber(pack.AllTimeUsed)}\n" +

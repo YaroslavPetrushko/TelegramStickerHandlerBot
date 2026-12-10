@@ -10,13 +10,19 @@ public class UserSettingsService
     private readonly string _connectionString;
     private readonly ILogger<UserSettingsService> _logger;
     private readonly Dictionary<long, UserSettings> _settings = new();
-    private readonly object _lock = new();
+    private readonly object _settingsLock = new();
+    private readonly object _statsLock = new();
+    private readonly object _packsLock = new();
 
     public UserSettingsService(ILogger<UserSettingsService> logger)
     {
         _logger = logger;
         _dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usersettings.db");
-        _connectionString = $"Data Source={_dbPath}";
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = _dbPath,
+            ForeignKeys = true
+        }.ToString();
         
         InitializeDatabase();
         MigrateJsonSettingsIfNeeded();
@@ -28,6 +34,11 @@ public class UserSettingsService
         {
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
+
+            using (var pragmaCmd = new SqliteCommand("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;", connection))
+            {
+                pragmaCmd.ExecuteNonQuery();
+            }
 
             var createTableSql = @"
                 CREATE TABLE IF NOT EXISTS UserSettings (
@@ -185,6 +196,14 @@ public class UserSettingsService
                 command.ExecuteNonQuery();
             }
 
+            // Clean up any historical orphaned rows created before foreign_keys was enabled
+            using (var cleanupOrphansCmd = new SqliteCommand(
+                "DELETE FROM StickerPackStatsHistory WHERE PackId NOT IN (SELECT Id FROM TrackedStickerPacks);",
+                connection))
+            {
+                cleanupOrphansCmd.ExecuteNonQuery();
+            }
+
             _logger.LogInformation("SQLite database initialized successfully at {DbPath}.", _dbPath);
         }
         catch (Exception ex)
@@ -209,7 +228,7 @@ public class UserSettingsService
             var loaded = JsonSerializer.Deserialize<Dictionary<string, UserSettings>>(json);
             if (loaded != null && loaded.Count > 0)
 
-                lock (_lock)
+                lock (_settingsLock)
 
                 {
                     using var connection = new SqliteConnection(_connectionString);
@@ -291,32 +310,43 @@ public class UserSettingsService
 
     public UserSettings GetSettings(long userId)
     {
-        lock (_lock)
+        if (userId <= 0)
         {
-            if (_settings.TryGetValue(userId, out var cachedSettings)) return cachedSettings;
-
-
-            // Load from Database
-            var dbSettings = LoadSettingsFromDb(userId);
-            if (dbSettings != null)
-            {
-                _settings[userId] = dbSettings;
-                return dbSettings;
-            }
-
-            // Fallback: Create and save defaults
-            var defaults = new UserSettings { UserId = userId };
-            SaveSettingsToDb(defaults);
-            _settings[userId] = defaults;
-            return defaults;
+            return new UserSettings { UserId = userId };
         }
+
+        lock (_settingsLock)
+        {
+            return GetOrCreateSettingsInternal(userId).Clone();
+        }
+    }
+
+    private UserSettings GetOrCreateSettingsInternal(long userId)
+    {
+        if (_settings.TryGetValue(userId, out var cachedSettings)) return cachedSettings;
+
+        // Load from Database
+        var dbSettings = LoadSettingsFromDb(userId);
+        if (dbSettings != null)
+        {
+            _settings[userId] = dbSettings;
+            return dbSettings;
+        }
+
+        // Fallback: Create and save defaults
+        var defaults = new UserSettings { UserId = userId };
+        SaveSettingsToDb(defaults);
+        _settings[userId] = defaults;
+        return defaults;
     }
 
     public void UpdateSettings(long userId, Action<UserSettings> updateAction)
     {
-        lock (_lock)
+        if (userId <= 0) return;
+
+        lock (_settingsLock)
         {
-            var userSettings = GetSettings(userId);
+            var userSettings = GetOrCreateSettingsInternal(userId);
             updateAction(userSettings);
             SaveSettingsToDb(userSettings);
         }
@@ -324,9 +354,11 @@ public class UserSettingsService
 
     public void ResetSettings(long userId, bool preserveLanguage = true)
     {
-        lock (_lock)
+        if (userId <= 0) return;
+
+        lock (_settingsLock)
         {
-            var userSettings = GetSettings(userId);
+            var userSettings = GetOrCreateSettingsInternal(userId);
             var preservedLang = userSettings.Language;
             var isWhitelisted = userSettings.IsWhitelisted;
 
@@ -336,11 +368,8 @@ public class UserSettingsService
             userSettings.Corners = CornerRadius.None;
             userSettings.ReformatStickers = true;
             userSettings.RemoveGifBackground = GifBackground.None;
-
             userSettings.Effect = VideoEffect.None;
-
-            if (!preserveLanguage) userSettings.Language = BotLanguage.UA;
-
+            userSettings.Language = preserveLanguage ? preservedLang : BotLanguage.UA;
             userSettings.IsWhitelisted = isWhitelisted;
 
             SaveSettingsToDb(userSettings);
@@ -436,7 +465,7 @@ public class UserSettingsService
 
     public void IncrementStat(string key, long value = 1)
     {
-        lock (_lock)
+        lock (_statsLock)
         {
             try
             {
@@ -470,7 +499,7 @@ public class UserSettingsService
             { "ProcessedBytes", 0 }
         };
 
-        lock (_lock)
+        lock (_statsLock)
         {
             try
             {
@@ -512,7 +541,7 @@ public class UserSettingsService
         if (string.IsNullOrWhiteSpace(username)) return;
 
         username = username.Trim().TrimStart('@').ToLower();
-        lock (_lock)
+        lock (_settingsLock)
         {
             try
             {
@@ -541,7 +570,7 @@ public class UserSettingsService
         if (string.IsNullOrWhiteSpace(username)) return null;
 
         username = username.Trim().TrimStart('@').ToLower();
-        lock (_lock)
+        lock (_settingsLock)
         {
             try
             {
@@ -569,7 +598,7 @@ public class UserSettingsService
     public List<(long UserId, string? Username)> GetWhitelistedUsers()
     {
         var result = new List<(long UserId, string? Username)>();
-        lock (_lock)
+        lock (_settingsLock)
         {
             try
             {
@@ -609,7 +638,7 @@ public class UserSettingsService
 
     public void UpsertUserChannel(UserChannelConfig channel)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -649,7 +678,7 @@ public class UserSettingsService
 
     public UserChannelConfig? GetUserChannel(long userId)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -685,9 +714,30 @@ public class UserSettingsService
         }
     }
 
+    public void DeactivateUserChannelByChannelId(long channelId)
+    {
+        lock (_packsLock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "UPDATE UserChannels SET IsActive = 0 WHERE ChannelId = $channelId;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$channelId", channelId);
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to deactivate UserChannel for channel {ChannelId}.", channelId);
+            }
+        }
+    }
+
     public long UpsertStickerPack(TrackedStickerPack pack)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -762,7 +812,7 @@ public class UserSettingsService
     public List<TrackedStickerPack> GetTrackedPacks(long userId)
     {
         var list = new List<TrackedStickerPack>();
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -789,7 +839,7 @@ public class UserSettingsService
 
     public TrackedStickerPack? GetTrackedPack(long userId, string shortName)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -817,7 +867,7 @@ public class UserSettingsService
 
     public TrackedStickerPack? GetTrackedPackById(long id)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -844,7 +894,7 @@ public class UserSettingsService
 
     public bool DeleteTrackedPack(long userId, string shortName)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -869,7 +919,7 @@ public class UserSettingsService
 
     public void UpdateStickerPackMessageId(long packId, int messageId)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -899,7 +949,7 @@ public class UserSettingsService
         long diffDeleted,
         DateTime updatedUtc)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -946,7 +996,7 @@ public class UserSettingsService
         long diffDeleted,
         DateTime? recordedUtc = null)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -979,7 +1029,7 @@ public class UserSettingsService
     public List<TrackedStickerPack> GetDuePacksForReminder(DateTime utcNow)
     {
         var list = new List<TrackedStickerPack>();
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -1011,7 +1061,7 @@ public class UserSettingsService
 
     public void UpdatePackReminderSchedule(long packId, DateTime? nextReminderUtc, DateTime? lastReminderSentUtc = null)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {
@@ -1040,7 +1090,7 @@ public class UserSettingsService
 
     public void UpdatePackScheduleSettings(long packId, StatsUpdateInterval interval, int customHours, DateTime? nextReminderUtc)
     {
-        lock (_lock)
+        lock (_packsLock)
         {
             try
             {

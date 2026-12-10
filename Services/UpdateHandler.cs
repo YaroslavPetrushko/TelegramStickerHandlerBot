@@ -66,6 +66,8 @@ public class UpdateHandler
 
         var chatId = message.Chat.Id;
         var userId = message.From?.Id ?? 0;
+        if (userId <= 0)
+            return;
 
         // Startup/Offline message filtering: Ignore messages older than configured limit (0 means no limit)
         if (_botSettings.OfflineMessageLimitMinutes > 0)
@@ -133,7 +135,7 @@ public class UpdateHandler
 
             if (text.StartsWith("/cancel"))
             {
-                var userQueue = _userQueues.TryGetValue(userId, out var q) ? q : null;
+                var userQueue = userId > 0 && _userQueues.TryGetValue(userId, out var q) ? q : null;
                 var cancelled = userQueue != null && userQueue.CancelActiveAndPending();
 
                 var responseText = cancelled
@@ -250,7 +252,7 @@ public class UpdateHandler
                     else
                     {
                         var listText = "📝 *Whitelisted Users:*\n\n" + string.Join("\n", whitelisted.Select(u =>
-                            $"- `{u.UserId}`" + (string.IsNullOrEmpty(u.Username) ? "" : $" (@{u.Username})")));
+                            $"- `{u.UserId}`" + (string.IsNullOrEmpty(u.Username) ? "" : $" (@{StickerStatsFormatter.EscapeMarkdown(u.Username)})")));
 
                         await _bot.SendMessage(
                             chatId,
@@ -273,9 +275,10 @@ public class UpdateHandler
 
                 if (!targetUserId.HasValue)
                 {
+                    var safeTargetArg = targetArg.Replace("`", "");
                     await _bot.SendMessage(
                         chatId,
-                        $"❌ Could not resolve target user `{targetArg}`. The user must have messaged the bot first.",
+                        $"❌ Could not resolve target user `{safeTargetArg}`. The user must have messaged the bot first.",
                         ParseMode.Markdown,
                         new ReplyParameters { MessageId = message.Id },
                         cancellationToken: cancellationToken
@@ -338,9 +341,9 @@ public class UpdateHandler
         if (await _packManager.HandleStickersStatsMessageAsync(message, cancellationToken))
             return;
 
-        // Only auto-process direct media in private chats.
+        // Only auto-process direct media in private chats from valid users.
         // In group chats, media is only processed when explicitly triggered via the /sticker command.
-        if (message.Chat.Type != ChatType.Private)
+        if (message.Chat.Type != ChatType.Private || userId <= 0)
             return;
 
         var media = ExtractMedia(message, settings);
@@ -827,6 +830,8 @@ public class UpdateHandler
     {
         var chatId = message.Chat.Id;
         var userId = message.From?.Id ?? 0;
+        if (userId <= 0)
+            return;
 
         // Target message is the replied message, or the current message if it contains media (e.g. caption /sticker)
         var targetMessage = message.ReplyToMessage;
@@ -1594,6 +1599,7 @@ public class UpdateHandler
                     chatId,
                     messageId,
                     $"✅ Removed user `{targetUid}` from whitelist.",
+                    ParseMode.Markdown,
                     cancellationToken: cancellationToken
                 );
             }
