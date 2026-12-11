@@ -49,8 +49,8 @@ public static class Localization
             { BotLanguage.ENG, "❌ An error occurred while processing media:\n{0}" }
         }},
         { "SettingsTitle", new() {
-            { BotLanguage.UA, "⚙️ *Налаштування створення стікерів*\n\n• *Мова (Language):* {0}\n• *Стиснення:* {1}\n• *Заокруглення кутів:* {2}\n• *Реформатування стікерів:* {3}\n• *Видалення фону:* {4}\n• *Ефекти:* {5}\n\nВиберіть опцію нижче для зміни:" },
-            { BotLanguage.ENG, "⚙️ *Sticker Creation Settings*\n\n• *Language:* {0}\n• *Compression:* {1}\n• *Corner rounding:* {2}\n• *Sticker reformatting:* {3}\n• *Background removal:* {4}\n• *Effects:* {5}\n\nSelect an option below to change:" }
+            { BotLanguage.UA, "⚙️ *Налаштування створення стікерів*\n\n• *Мова (Language):* {0}\n• *Стиснення:* {1}\n• *Заокруглення кутів:* {2}\n• *Реформатування стікерів:* {3}\n• *Видалення фону:* {4}\n• *Ефекти:* {5}\n• *Формат зображень:* {6}\n\nВиберіть опцію нижче для зміни:" },
+            { BotLanguage.ENG, "⚙️ *Sticker Creation Settings*\n\n• *Language:* {0}\n• *Compression:* {1}\n• *Corner rounding:* {2}\n• *Sticker reformatting:* {3}\n• *Background removal:* {4}\n• *Effects:* {5}\n• *Static image format:* {6}\n\nSelect an option below to change:" }
         }},
         // Options strings
         { "LangUA", new() { { BotLanguage.UA, "Українська 🇺🇦" }, { BotLanguage.ENG, "Ukrainian 🇺🇦" } } },
@@ -62,6 +62,8 @@ public static class Localization
         { "CornersCircle", new() { { BotLanguage.UA, "Коло (Еліпс)" }, { BotLanguage.ENG, "Circle (Ellipse)" } } },
         { "ReformatEnabled", new() { { BotLanguage.UA, "Увімкнено" }, { BotLanguage.ENG, "Enabled" } } },
         { "ReformatDisabled", new() { { BotLanguage.UA, "Вимкнено" }, { BotLanguage.ENG, "Disabled" } } },
+        { "StaticFormatWebM", new() { { BotLanguage.UA, "WebM (відео)" }, { BotLanguage.ENG, "WebM (video)" } } },
+        { "StaticFormatWebP", new() { { BotLanguage.UA, "WebP (статичний)" }, { BotLanguage.ENG, "WebP (static)" } } },
         
         // Buttons
         { "BtnCompression", new() { { BotLanguage.UA, "🎬 Стиснення" }, { BotLanguage.ENG, "🎬 Compression" } } },
@@ -69,6 +71,7 @@ public static class Localization
         { "BtnEffects", new() { { BotLanguage.UA, "✨ Ефекти" }, { BotLanguage.ENG, "✨ Effects" } } },
         { "BtnReformat", new() { { BotLanguage.UA, "🩹 Реформатування" }, { BotLanguage.ENG, "🩹 Reformatting" } } },
         { "BtnLanguage", new() { { BotLanguage.UA, "🌐 Мова / Language" }, { BotLanguage.ENG, "🌐 Language / Мова" } } },
+        { "BtnStaticFormat", new() { { BotLanguage.UA, "🖼 Формат зображень (WebM/WebP)" }, { BotLanguage.ENG, "🖼 Image Format (WebM/WebP)" } } },
         { "BtnPacksChannel", new() { { BotLanguage.UA, "📊 Канал та стікерпаки" }, { BotLanguage.ENG, "📊 Channel & Packs" } } },
         { "BtnResetDefaults", new() { { BotLanguage.UA, "🔄 Скинути налаштування" }, { BotLanguage.ENG, "🔄 Reset Settings" } } },
         { "ResetSuccessAlert", new() { { BotLanguage.UA, "✅ Налаштування скинуто до стандартних!" }, { BotLanguage.ENG, "✅ Settings have been reset to defaults!" } } },
@@ -121,6 +124,14 @@ public static class Localization
         }},
         { "BtnOptEnabled", new() { { BotLanguage.UA, "🟢 Увімкнено" }, { BotLanguage.ENG, "🟢 Enabled" } } },
         { "BtnOptDisabled", new() { { BotLanguage.UA, "🔴 Вимкнено" }, { BotLanguage.ENG, "🔴 Disabled" } } },
+
+        // Submenu: Static Image Format
+        { "SubStaticFormatTitle", new() {
+            { BotLanguage.UA, "🖼 *Формат для статичних зображень (PNG / JPG / WebP)*\n\nОберіть, у який формат бот конвертуватиме фото та статичні картинки:\n\n• *WebM (відео):* 3-секундний відеостікер (`.webm`, до 256 КБ).\n• *WebP (статичний):* статичний стікер (`.webp`, 512px, до 512 КБ) зі збереженням прозорості, заокругленням кутів та видаленням фону." },
+            { BotLanguage.ENG, "🖼 *Static Image Format (PNG / JPG / WebP)*\n\nChoose the output format for photos and static images:\n\n• *WebM (video):* 3-second video sticker (`.webm`, up to 256 KB).\n• *WebP (static):* static sticker (`.webp`, 512px, up to 512 KB) preserving transparency, corner rounding, and background removal." }
+        }},
+        { "BtnStaticWebM", new() { { BotLanguage.UA, "🎬 WebM (відео)" }, { BotLanguage.ENG, "🎬 WebM (video)" } } },
+        { "BtnStaticWebP", new() { { BotLanguage.UA, "🖼 WebP (статичний)" }, { BotLanguage.ENG, "🖼 WebP (static)" } } },
 
         // Submenu: Language
         { "SubLangTitle", new() {

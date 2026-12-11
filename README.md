@@ -43,6 +43,7 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 
 ### 🎬 Advanced Video & Media Processing
 - **Multi-Format Processing**: Convert photos (JPG, PNG, WebP), videos (MP4, WebM, MOV), transparent/animated GIFs, documents, and existing Telegram stickers.
+- **Static `.webp` Sticker Mode**: Optional toggle in `/settings` to output static images (PNG, JPG, WebP) as Telegram static `.webp` stickers (`512px` max side, `<= 512 KB`, alpha transparency, corner rounding, and chroma key support) instead of 3s `.webm` video stickers.
 - **Aspect Ratio & Geometry Preservation**: Scales video dimensions to match Telegram's exact constraints (largest dimension is 512px, the other is scale-proportional and even) without adding empty padding or black bars.
 - **Size-Constrained Multi-Pass Encoding**: Strict adherence to Telegram's **256 KB** sticker size limit via adaptive multi-pass VP9 encoding with yuva420p alpha transparency.
 - **Advanced Video Compression Engine**:
@@ -164,6 +165,7 @@ dotnet run
   - Speed: `1x` / `1.5x` / `2x`
 - **Corners**: `None`, `Small (20px)`, `Medium (40px)`, `Large (80px)`, `Circle / Ellipse`.
 - **Chroma Key (GIF Background Removal)**: `Disabled`, `Black`, `White`.
+- **Static Image Format**: `WebM (video)` / `WebP (static)`.
 - **Sticker Extraction**: Enabled / Disabled.
 - **Language**: `Українська 🇺🇦` / `English 🇬🇧`.
 - **Reset Settings**: Restores default preferences while preserving interface language.

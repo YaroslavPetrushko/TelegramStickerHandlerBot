@@ -476,8 +476,12 @@ public class UpdateHandler
 
             Directory.CreateDirectory(tempDir);
 
+            var outputStaticWebp = isPhoto && settings.StaticImageAsWebp;
+            var outputExtension = outputStaticWebp ? ".webp" : ".webm";
+            var outputFileName = outputStaticWebp ? "sticker.webp" : "sticker.webm";
+
             tempInputPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{extension}");
-            tempOutputPath = Path.Combine(tempDir, $"{Guid.NewGuid()}.webm");
+            tempOutputPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{outputExtension}");
 
             using (var inputFs = new FileStream(tempInputPath, FileMode.Create, FileAccess.Write, FileShare.None))
             {
@@ -491,18 +495,30 @@ public class UpdateHandler
 
             try
             {
-                // Convert to WebM using FFmpeg
-                await _ffmpegService.ConvertToWebmStickerAsync(
-                    tempInputPath,
-                    tempOutputPath,
-                    isPhoto,
-                    settings.CompressionCategory,
-                    settings.CompressionMode,
-                    settings.Speed,
-                    settings.Corners,
-                    settings.RemoveGifBackground,
-                    settings.Effect,
-                    cancellationToken);
+                if (outputStaticWebp)
+                {
+                    await _ffmpegService.ConvertToStaticWebpStickerAsync(
+                        tempInputPath,
+                        tempOutputPath,
+                        settings.Corners,
+                        settings.RemoveGifBackground,
+                        cancellationToken);
+                }
+                else
+                {
+                    // Convert to WebM using FFmpeg
+                    await _ffmpegService.ConvertToWebmStickerAsync(
+                        tempInputPath,
+                        tempOutputPath,
+                        isPhoto,
+                        settings.CompressionCategory,
+                        settings.CompressionMode,
+                        settings.Speed,
+                        settings.Corners,
+                        settings.RemoveGifBackground,
+                        settings.Effect,
+                        cancellationToken);
+                }
             }
             finally
             {
@@ -511,19 +527,19 @@ public class UpdateHandler
                 _logger.LogInformation("Chat {ChatId} released FFmpeg slot.", chatId);
             }
 
-            // Send WebM as sticker
+            // Send WebM or static WebP as sticker
             using (var outputFs = new FileStream(tempOutputPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 await _bot.SendSticker(
                     chatId,
-                    InputFile.FromStream(outputFs, "sticker.webm"),
+                    InputFile.FromStream(outputFs, outputFileName),
                     new ReplyParameters { MessageId = messageId },
                     cancellationToken: cancellationToken
                 );
             }
 
-            _logger.LogInformation("Sticker was sent back in .webm format to chat {ChatId}, message {MessageId}",
-                chatId, messageId);
+            _logger.LogInformation("Sticker was sent back in {OutputExtension} format to chat {ChatId}, message {MessageId}",
+                outputExtension, chatId, messageId);
 
             if (extension == ".webm" || extension == ".webp" || extension == ".tgs")
                 _userSettingsService.IncrementStat("StickersReformatted");
@@ -958,14 +974,25 @@ public class UpdateHandler
                 };
             }
 
-            if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))
             {
+                var imageExtension =
+                    mime.Contains("webp", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
+                        ? ".webp"
+                        : mime.Contains("png", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                            ? ".png"
+                            : ".jpg";
+
                 return new ExtractedMedia
                 {
                     FileId = document.FileId,
                     FileSize = document.FileSize,
                     IsPhoto = true,
-                    Extension = mime.Contains("png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg"
+                    Extension = imageExtension
                 };
             }
 
@@ -1128,6 +1155,10 @@ public class UpdateHandler
             _ => "None"
         };
 
+        var staticFormatValueText = settings.StaticImageAsWebp
+            ? Localization.Get("StaticFormatWebP", settings.Language)
+            : Localization.Get("StaticFormatWebM", settings.Language);
+
         var text = Localization.Format(
             "SettingsTitle",
             settings.Language,
@@ -1136,7 +1167,8 @@ public class UpdateHandler
             cornersValueText,
             reformatValueText,
             removeBgValueText,
-            effectValueText);
+            effectValueText,
+            staticFormatValueText);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
@@ -1160,6 +1192,11 @@ public class UpdateHandler
                     $"set_menu:removebg:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnEffects", settings.Language),
                     $"set_menu:effects:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnStaticFormat", settings.Language),
+                    $"set_menu:staticfmt:{ownerId}")
             },
             new[]
             {
@@ -1496,6 +1533,40 @@ public class UpdateHandler
         );
     }
 
+    private async Task SendStaticFormatSubmenuAsync(long chatId, long userId, int messageId,
+        CancellationToken cancellationToken, long? ownerUserId = null)
+    {
+        var ownerId = ownerUserId ?? userId;
+        var settings = _userSettingsService.GetSettings(ownerId);
+        var activeWebm = !settings.StaticImageAsWebp ? " ✅" : "";
+        var activeWebp = settings.StaticImageAsWebp ? " ✅" : "";
+        var text = Localization.Get("SubStaticFormatTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnStaticWebM", settings.Language)}{activeWebm}", $"set_val:stfmt:webm:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnStaticWebP", settings.Language)}{activeWebp}", $"set_val:stfmt:webp:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId,
+            messageId,
+            text,
+            ParseMode.Markdown,
+            keyboard,
+            cancellationToken
+        );
+    }
+
     private async Task SafeEditMessageTextAsync(
         long chatId,
         int messageId,
@@ -1672,6 +1743,13 @@ public class UpdateHandler
             return;
         }
 
+        if (data.StartsWith("set_menu:staticfmt"))
+        {
+            await SendStaticFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
         // Handle value updates
         if (data.StartsWith("set_val:"))
         {
@@ -1763,6 +1841,13 @@ public class UpdateHandler
                         "freeze" => VideoEffect.FreezeFrame,
                         _ => s.Effect
                     };
+                else if (category == "stfmt")
+                    s.StaticImageAsWebp = value switch
+                    {
+                        "webp" => true,
+                        "webm" => false,
+                        _ => s.StaticImageAsWebp
+                    };
             });
 
             // Answer callback query first
@@ -1790,6 +1875,9 @@ public class UpdateHandler
                     break;
                 case "eff":
                     await SendEffectsSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+                    break;
+                case "stfmt":
+                    await SendStaticFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
                     break;
                 default:
                     await SendSettingsMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);

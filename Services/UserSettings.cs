@@ -60,6 +60,7 @@ public class UserSettings
     public CornerRadius Corners { get; set; } = CornerRadius.None;
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;
+    public bool StaticImageAsWebp { get; set; } = false;
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
     public VideoEffect Effect { get; set; } = VideoEffect.None;
     public bool IsWhitelisted { get; set; } = false;

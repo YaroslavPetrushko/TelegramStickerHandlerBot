@@ -526,6 +526,7 @@ public class FFmpegService
     // =====================================================================
 
     private const long MaxStickerBytes = 256 * 1024;
+    private const long MaxStaticWebpStickerBytes = 512 * 1024;
 
     // In constrained-quality mode CRF is only a quality ceiling, the bitrate is what really
     // controls file size. So bitrate is the ONLY parameter the search moves.
@@ -731,7 +732,128 @@ public class FFmpegService
         }
     }
 
+    private async Task RunFFmpegArgumentsAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        foreach (var arg in arguments)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        using var process = new Process { StartInfo = startInfo };
+        var errorBuilder = new System.Text.StringBuilder();
+        process.ErrorDataReceived += (sender, e) =>
+        {
+            if (e.Data != null)
+            {
+                errorBuilder.AppendLine(e.Data);
+            }
+        };
+
+        _logger.LogDebug("Running FFmpeg: {FFmpegPath} {Arguments}", _ffmpegPath, string.Join(" ", arguments));
+
+        if (!process.Start())
+        {
+            throw new Exception("Failed to start FFmpeg process.");
+        }
+
+        process.BeginErrorReadLine();
+        await WaitForProcessWithCancellationAsync(process, cancellationToken);
+
+        if (process.ExitCode != 0)
+        {
+            string errorOutput = errorBuilder.ToString();
+            _logger.LogError("FFmpeg failed with exit code {ExitCode}. Error output: {ErrorOutput}", process.ExitCode, errorOutput);
+            throw new Exception($"FFmpeg process exited with code {process.ExitCode}. Errors: {errorOutput}");
+        }
+    }
+
     #endregion
+
+    public async Task ConvertToStaticWebpStickerAsync(
+        string inputPath,
+        string outputPath,
+        CornerRadius corners,
+        GifBackground removeGifBg,
+        CancellationToken cancellationToken)
+    {
+        var filters = new List<string> { "format=rgba" };
+
+        if (removeGifBg == GifBackground.Black)
+        {
+            filters.Add("colorkey=black:0.05:0.05");
+        }
+        else if (removeGifBg == GifBackground.White)
+        {
+            filters.Add("colorkey=white:0.05:0.05");
+        }
+
+        // Telegram static WebP stickers: one side must be exactly 512px, the other <= 512px
+        filters.Add("scale='if(gte(iw,ih),512,-1)':'if(gte(iw,ih),-1,512)':flags=lanczos");
+
+        if (corners == CornerRadius.Circle)
+        {
+            filters.Add("geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
+        }
+        else if (corners != CornerRadius.None)
+        {
+            int r = (int)corners;
+            filters.Add($"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
+        }
+
+        string filterGraph = string.Join(",", filters);
+        int[] qualitySteps = [90, 80, 65, 50, 35];
+
+        foreach (int quality in qualitySteps)
+        {
+            var args = new[]
+            {
+                "-y",
+                "-i", inputPath,
+                "-vf", filterGraph,
+                "-c:v", "libwebp",
+                "-lossless", "0",
+                "-quality", quality.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "-compression_level", "6",
+                "-pix_fmt", "bgra",
+                "-frames:v", "1",
+                outputPath
+            };
+
+            _logger.LogInformation("Converting static image {InputPath} to WebP sticker (quality={Quality}).", inputPath, quality);
+            await RunFFmpegArgumentsAsync(args, cancellationToken);
+
+            if (File.Exists(outputPath))
+            {
+                long size = new FileInfo(outputPath).Length;
+                _logger.LogInformation("Static WebP sticker created (quality={Quality}): {SizeKB:F2} KB (limit: 512 KB).", quality, size / 1024.0);
+                if (size <= MaxStaticWebpStickerBytes)
+                {
+                    return;
+                }
+            }
+        }
+
+        if (!File.Exists(outputPath))
+        {
+            throw new Exception("FFmpeg failed to produce a static WebP output file.");
+        }
+
+        long finalSize = new FileInfo(outputPath).Length;
+        if (finalSize > MaxStaticWebpStickerBytes)
+        {
+            throw new InvalidOperationException(
+                $"Static WebP sticker exceeded Telegram's 512 KB limit ({finalSize / 1024.0:F1} KB) even at lowest quality.");
+        }
+    }
 
     public async Task ConvertToPngAsync(string inputPath, string outputPath, CancellationToken cancellationToken)
     {

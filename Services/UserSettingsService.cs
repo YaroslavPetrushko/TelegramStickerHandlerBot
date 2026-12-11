@@ -51,7 +51,8 @@ public class UserSettingsService
                     CompressionCategory INTEGER NOT NULL DEFAULT 3,
                     CompressionMode INTEGER NOT NULL DEFAULT 0,
                     VideoSpeed INTEGER NOT NULL DEFAULT 1,
-                    Effect INTEGER NOT NULL DEFAULT 0
+                    Effect INTEGER NOT NULL DEFAULT 0,
+                    StaticImageAsWebp INTEGER NOT NULL DEFAULT 0
                 );";
 
             using (var command = new SqliteCommand(createTableSql, connection))
@@ -116,6 +117,19 @@ public class UserSettingsService
             {
                 using var alterCommand =
                     new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN Effect INTEGER NOT NULL DEFAULT 0;",
+                        connection);
+
+                alterCommand.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
+            {
+                // Ignore
+            }
+
+            try
+            {
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN StaticImageAsWebp INTEGER NOT NULL DEFAULT 0;",
                         connection);
 
                 alterCommand.ExecuteNonQuery();
@@ -238,9 +252,9 @@ public class UserSettingsService
 
                     var insertSql = @"
 
-                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect)
+                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp)
 
-                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect);";
+                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect, $staticImageAsWebp);";
 
 
                     using var command = new SqliteCommand(insertSql, connection, transaction);
@@ -254,8 +268,8 @@ public class UserSettingsService
                     var compCatParam = command.Parameters.Add("$compCat", SqliteType.Integer);
                     var compModeParam = command.Parameters.Add("$compMode", SqliteType.Integer);
                     var speedParam = command.Parameters.Add("$videoSpeed", SqliteType.Integer);
-
                     var effectParam = command.Parameters.Add("$effect", SqliteType.Integer);
+                    var staticWebpParam = command.Parameters.Add("$staticImageAsWebp", SqliteType.Integer);
 
 
                     var migratedCount = 0;
@@ -274,8 +288,8 @@ public class UserSettingsService
                             compCatParam.Value = (int)settings.CompressionCategory;
                             compModeParam.Value = (int)settings.CompressionMode;
                             speedParam.Value = (int)settings.Speed;
-
                             effectParam.Value = (int)settings.Effect;
+                            staticWebpParam.Value = settings.StaticImageAsWebp ? 1 : 0;
 
 
                             command.ExecuteNonQuery();
@@ -367,6 +381,7 @@ public class UserSettingsService
             userSettings.Speed = VideoSpeed.Speed1x;
             userSettings.Corners = CornerRadius.None;
             userSettings.ReformatStickers = true;
+            userSettings.StaticImageAsWebp = false;
             userSettings.RemoveGifBackground = GifBackground.None;
             userSettings.Effect = VideoEffect.None;
             userSettings.Language = preserveLanguage ? preservedLang : BotLanguage.UA;
@@ -385,7 +400,7 @@ public class UserSettingsService
 
             var querySql = @"
 
-                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect
+                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp
 
                 FROM UserSettings
                 WHERE UserId = $userId;";
@@ -416,7 +431,9 @@ public class UserSettingsService
 
                     Effect = reader.FieldCount > 8 && !reader.IsDBNull(8)
                         ? (VideoEffect)reader.GetInt32(8)
-                        : VideoEffect.None
+                        : VideoEffect.None,
+
+                    StaticImageAsWebp = reader.FieldCount > 9 && !reader.IsDBNull(9) && reader.GetInt32(9) != 0
                 };
         }
 
@@ -436,8 +453,8 @@ public class UserSettingsService
             connection.Open();
 
             var insertSql = @"
-                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect)
-                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect);";
+                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp)
+                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp);";
 
 
             using var command = new SqliteCommand(insertSql, connection);
@@ -451,6 +468,7 @@ public class UserSettingsService
             command.Parameters.AddWithValue("$compressionMode", (int)settings.CompressionMode);
             command.Parameters.AddWithValue("$videoSpeed", (int)settings.Speed);
             command.Parameters.AddWithValue("$effect", (int)settings.Effect);
+            command.Parameters.AddWithValue("$staticImageAsWebp", settings.StaticImageAsWebp ? 1 : 0);
 
             command.ExecuteNonQuery();
             _logger.LogDebug("Saved user settings for UserId {UserId} to SQLite.", settings.UserId);
