@@ -4,6 +4,9 @@ A lightweight, robust, and highly configurable Telegram bot built on **.NET 10.0
 
 It uses **FFmpeg** under the hood for hardware/software video filtering and encoding, **SQLite** for thread-safe state persistence, and provides rich interactive inline interfaces in both **English 🇬🇧** and **Ukrainian 🇺🇦**.
 
+📚 **Project Docs:** [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)  
+*(Routine fixes and minor updates are tracked in `CHANGELOG.md`; this README is updated only for major features and setup changes.)*
+
 ---
 
 ## ✨ Features

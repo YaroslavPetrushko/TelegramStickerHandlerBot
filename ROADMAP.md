@@ -1,0 +1,53 @@
+# Roadmap — TelegramHandlerBot
+
+This roadmap outlines planned features, technical improvements, and architectural milestones for **TelegramHandlerBot**.
+
+---
+
+## 🎯 Near-Term (Next Up)
+
+### Static `.webp` Image Polish
+- [ ] **Premultiplied alpha scaling (`premultiply` / `unpremultiply`)**: Prevent bright/white contour halos when downscaling straight-alpha PNGs whose transparent pixels contain white RGB values (`(255, 255, 255, 0)`).
+- [ ] **Auto-trim transparent margins & optional 1:1 framing**: Optional setting (or toggle under Static Image Format) to trim excess empty transparent borders and center characters into a uniform `512×512` square canvas so stickers from mixed-aspect packs render at consistent visual size.
+- [ ] **Send `.webp` as Document option**: Optional toggle to return the `.webp` file as a document (for direct upload to `@Stickers` or archiving) in addition to or instead of a sticker message.
+
+### Code Quality & Automated Testing
+- [ ] **Extract `TelegramHandlerBot.Core` class library**: Separate `FFmpegService`, `StickerStatsParser`, `StickerStatsFormatter`, and domain models from the Telegram host layer.
+- [ ] **Add `TelegramHandlerBot.Tests` (xUnit)**:
+  - Unit tests for `StickerStatsParser` (EN/UA/RU `@Stickers` layouts, manual `/setstats`, channel links, edge cases).
+  - Unit tests for `StickerStatsFormatter` (number spacing, diffs, Markdown escaping).
+  - Integration tests for `FFmpegService` verifying output codec, dimensions (`512px`), `pix_fmt`, duration, and strict byte caps (`<= 256 KB` for `.webm`, `<= 512 KB` for `.webp`) using `ffprobe`.
+- [ ] **Migrate `ParseMode.Markdown` → `ParseMode.Html` (or `MarkdownV2`)**: Replace legacy Markdown formatting with HTML tags (`<b>`, `<i>`, `<code>`, `<a href="...">`) for simpler, rock-solid escaping across all dynamic content.
+
+---
+
+## 🚀 Mid-Term
+
+### Sticker Pack Statistics & Channel Manager Enhancements
+- [ ] **Edit existing pack settings from `/packs` Action Card**: Change reminder frequency (`Daily` / `Monthly` / `Custom hours` / `Manual`), creation date, or linked channel post ID without deleting and re-adding the pack.
+- [ ] **Multi-channel support**: Allow a user to link and manage more than one statistics channel (relaxing the single-channel-per-user `UserChannels` primary key).
+- [ ] **Stats history & trend reports**: Command or inline button to view historical growth charts/summaries from `StickerPackStatsHistory` (weekly/monthly deltas).
+- [ ] **Manual `/setstats` & `/addpack` cancellation via `/cancel`**: Ensure `/cancel` also aborts any active `/addpack` wizard session cleanly.
+
+### Media Processing Enhancements
+- [ ] **Custom chroma key tolerance & color presets**: Allow tuning similarity/blend or picking green/blue screen in addition to black/white.
+- [ ] **Animated `.webp` & `.gif` output**: Optional export of short video clips as animated `.webp` or Telegram-ready GIFs.
+- [ ] **Sticker pack creation / direct upload helper**: Explore Bot API `createNewStickerSet` / `addStickerToSet` to let users build packs directly inside the bot without switching to `@Stickers`.
+
+---
+
+## 🌐 Long-Term / Infrastructure
+
+- [ ] **Cross-platform Docker image (`linux/amd64` & `linux/arm64`)**: Multi-stage Dockerfile bundling `.NET 10` runtime + `ffmpeg`/`ffprobe` with volume-mounted SQLite DB and environment-variable configuration (`Telegram__Token`).
+- [ ] **Webhook mode option**: Optional ASP.NET Core minimal-API webhook receiver alongside long polling for lower latency on always-on servers.
+- [ ] **CI/CD pipeline (GitHub Actions)**: Automated `dotnet build`, `dotnet test`, and release artifact packaging on push/PR to `develop` and `main`.
+
+---
+
+## ✅ Completed Milestones
+
+- **v0.5.0 (2026-12-11)**: Static `.webp` sticker conversion mode (`libwebp`, 512px / 512 KB), SQLite `ForeignKeys=True` + WAL + split locks, `UserSettings.Clone()`, Markdown escaping, callback & channel-removal fixes.
+- **v0.4.0 (2026-11-02)**: Sticker pack channel statistics tracking, `@Stickers` EN/UA parser, consolidated reminder scheduler, `/packs` pagination UI, `/sticker` group command, and settings owner isolation.
+- **v0.3.0 (2026-09-30)**: `.NET 10.0` upgrade, bundled static FFmpeg, unified `SearchBestFitAsync` compression engine, time/loop effects (`Crossfade`, `Boomerang`, `Reverse`, `FreezeFrame`), process timeouts & zombie tree termination, idle queue cleanup.
+- **v0.2.0 (2026-07-11)**: SQLite persistence, per-user FIFO queues, admin `/status` & `/white_list`, `/stats` & `/cancel`.
+- **v0.1.0 (2026-06-23)**: Initial `.webm` VP9 video sticker converter with alpha transparency, rounding, chroma key, and UA/ENG localization.

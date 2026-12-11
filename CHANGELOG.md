@@ -1,0 +1,112 @@
+# Changelog
+
+All notable changes to **TelegramHandlerBot** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+> **Documentation policy:** Routine fixes, refactors, and minor improvements are recorded here. `README.md` is updated only when adding or changing major user-facing features or setup requirements.
+
+---
+
+## [Unreleased]
+
+---
+
+## [0.5.0] - 2026-12-11
+
+### Added
+- **Static `.webp` Sticker Mode** (`StaticImageAsWebp` setting):
+  - Toggleable in `/settings` → **Image Format (WebM/WebP)** (`WebM (video)` / `WebP (static)`), persisted in SQLite (`UserSettings.StaticImageAsWebp`) with automatic `ALTER TABLE` migration.
+  - `FFmpegService.ConvertToStaticWebpStickerAsync`: encodes static images (`.png`, `.jpg`, `.jpeg`, `.webp`) via `libwebp` (`512px` max side, Lanczos scaling, RGBA alpha transparency, corner rounding, and chroma key background removal) with iterative quality fallback `[90, 80, 65, 50, 35]` to stay strictly under Telegram's **512 KB** static sticker limit.
+  - Safe argument passing via `ProcessStartInfo.ArgumentList` (`RunFFmpegArgumentsAsync`).
+  - Improved document image detection in `ExtractMedia` (supports `.webp`, `.png`, `.jpg`, `.jpeg` by both MIME type and file extension).
+- **SQLite integrity & concurrency hardening**:
+  - Enabled `ForeignKeys = true` in `SqliteConnectionStringBuilder` so `ON DELETE CASCADE` on `StickerPackStatsHistory` executes automatically, plus startup cleanup of legacy orphaned history rows.
+  - Enabled SQLite `WAL` journal mode and `busy_timeout = 5000`.
+  - Split global database lock into domain locks (`_settingsLock`, `_statsLock`, `_packsLock`).
+  - Added `UserSettings.Clone()` so queued media jobs receive an immutable snapshot of user preferences.
+  - Added `UserSettingsService.DeactivateUserChannelByChannelId` to deactivate linked channels when the bot is removed or loses admin permissions.
+- **Markdown safety helpers**:
+  - Added `StickerStatsFormatter.EscapeMarkdown` and `EscapeMarkdownLinkTitle` to prevent `400 Bad Request` parse errors on titles, channel names, `@username`s, and error strings containing `_`, `*`, `` ` ``, or `[`.
+
+### Changed
+- Removed unused `UpdateType.ChannelPost` from `BotBackgroundService` `AllowedUpdates`.
+- Unified `set_close:{ownerId}` callback format in `/packs` menu to match `/settings` ownership checks.
+
+### Fixed
+- Fixed missing `AnswerCallbackQuery` calls in `StickerPackManagerService` on expired wizard sessions or mismatched pack ownership (preventing stuck loading spinners).
+- Fixed missing `ParseMode.Markdown` on whitelist removal confirmation message in `UpdateHandler`.
+- Guarded `userId <= 0` in `UserSettingsService` and `UpdateHandler` to prevent creating dummy `UserId = 0` rows for anonymous/channel updates.
+
+---
+
+## [0.4.0] - 2026-11-02
+
+### Added
+- **Sticker Pack Channel Statistics Tracking**:
+  - SQLite tables (`UserChannels`, `TrackedStickerPacks`, `StickerPackStatsHistory`) and domain models (`StickerPackModels.cs`).
+  - Automatic channel admin linking via `MyChatMember` permission checks (`CanPostMessages`, `CanEditMessages`).
+  - Interactive 4-step `/addpack` setup wizard (pack selection, creation date, existing/new channel post binding, reminder frequency).
+  - Localized `@Stickers` `/packstats` parser (`StickerStatsParser.cs`) supporting English, Ukrainian, and Russian layouts plus manual `/setstats`.
+  - Automated channel post formatter and synchronizer (`StickerStatsFormatter.cs`, `StickerPackManagerService.cs`) with metric deltas (`+1 972 📈`).
+  - Background `StickerStatsSchedulerService` (`PeriodicTimer`) sending consolidated multi-pack reminders.
+  - `/packs` management menu with 10-pack pagination grid (5×2) and per-pack Action Card view (`Refresh Stats`, `Delete from DB`, `Back`).
+- **Group Chat Support & Settings Isolation**:
+  - Added `/sticker` command (reply or media caption) to convert media in group chats using the caller's individual settings.
+  - Restricted `/settings` inline keyboard callbacks strictly to the invoking user (`ownerId`) and replied to the triggering `/settings` command.
+
+### Fixed
+- Supported exact Ukrainian localized `@Stickers` stats layouts and prevented forwarded stats messages from triggering the media fallback prompt.
+
+---
+
+## [0.3.0] - 2026-09-30
+
+### Added
+- **Time & Loop Video Effects**:
+  - Effects submenu in `/settings`: `Crossfade` (5-frame alpha loop), `Boomerang` (2x speedup for 3s / full length for 10s), `Reverse`, and `FreezeFrame` (action + 1s frozen frame).
+- **Redesigned Video Compression Engine**:
+  - Duration categories (`Up to 3s` / `Up to 10s`), playback speed (`1x` / `1.5x` / `2x`), and 3 modes (`Adaptive`, `Trim`, `Heavy`).
+  - Unified `SearchBestFitAsync` log-log interpolation + bracketing engine over a single lossless `ffv1` filtered intermediate and reusable VP9 pass-1 stats.
+- **Process & Queue Hardening**:
+  - Configurable `ProcessTimeoutSeconds` and `TryKillProcessTree` (`entireProcessTree: true`) on timeout or cancellation.
+  - Idle per-user queue detachment and hourly `CleanupIdleQueues()` + periodic `temp/` folder cleanup.
+  - **"Reset Settings"** button in `/settings` (preserving UI language).
+
+### Changed
+- Upgraded project target framework and SDK to **.NET 10.0** (`Microsoft.Data.Sqlite`, `Microsoft.Extensions.*`, `Telegram.Bot` v22).
+- Replaced unmaintained `FFMpegInstaller.Windows.x64` NuGet package with bundled static Windows FFmpeg binaries (`tools/ffmpeg/win-x64/`).
+- Refactored `/settings` submenus cleanly, eliminating recursive `fakeQuery` calls.
+
+### Fixed
+- Eliminated race condition and token lifecycle issues in `UserMediaQueue`.
+- Unified sticker extraction (`FetchAndSendOriginalStickerAsync`) under the shared `_ffmpegSemaphore`.
+- Enforced Telegram's exact **20 MB** `getFile` download size guard.
+- Clamped rounded corner radius to `min(r, min(W/2, H/2))` to avoid geometry distortion on non-square media.
+- Persisted `Effect` selection properly in SQLite.
+
+---
+
+## [0.2.0] - 2026-07-11
+
+### Added
+- **SQLite Persistence**: Migrated user settings from JSON to SQLite (`UserSettingsService.cs`) with automatic legacy `usersettings.json` migration, `GlobalStats`, and `UsernameMap` tables.
+- **Concurrency & Rate Limiting**: Per-user FIFO `UserMediaQueue` with linked cancellation and dynamic global `MaxConcurrentEncodes` semaphore.
+- **Commands**:
+  - Public: `/stats`, `/cancel`.
+  - Admin: `/status` (`/health`, `/check`), `/white_list` (list, add by ID/@username, inline removal).
+- Startup cleanup for `temp/` directory and initial `README.md`.
+
+### Fixed
+- Refactored `ffprobe` path lookup and fixed `set_val` callback parsing edge cases.
+- Improved adaptive compression loop efficiency.
+
+---
+
+## [0.1.0] - 2026-06-23
+
+### Added
+- Initial .NET Worker Service Telegram bot (`TelegramHandlerBot`) converting photos, videos, and GIFs into VP9 `.webm` video stickers under **256 KB** with `yuva420p` alpha transparency.
+- Interactive `/settings` inline keyboard with Ukrainian (`UA`) and English (`ENG`) localization.
+- Adaptive & heavy compression modes, geometric corner rounding, GIF chroma key background removal (black/white), existing sticker reformatting toggle, and static sticker PNG extraction.
+- `OfflineMessageLimitMinutes` filter and sample `appsettings.json` template.
