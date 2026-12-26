@@ -42,16 +42,14 @@ This roadmap outlines planned features, technical improvements, and architectura
 - [x] **Dev Mode Processing Summary (Debug Diagnostics)**: In `Development` / `DEBUG` builds (or via a `BotSettings.DevProcessingSummary` config toggle), send a compact summary message alongside each processed media/sticker listing input format, output format + size/dimensions, and active settings (e.g. `Input: MP4 | Output: Video Sticker (WebM, 241 KB, 410×512) | Effects: Crossfade | AR: 4:5 | Compression: Adaptive 3s 1x`). Attached directly as a document caption for PNG/GIF, or as a short reply message for stickers.
 
 ### 🔍 Image Upscale & Restoration Mode (Separate Mode)
-- [ ] **Dedicated `/upscale` mode & settings submenu** (isolated from Sticker Mode):
+- [x] **Dedicated `/upscale` mode & settings submenu** (isolated from Sticker Mode):
   - Scale options: `1x` (restore / denoise / de-JPEG without resizing) and `2x` (super-resolution).
-  - Configurable effects: `Denoise` (`Off` / `Low` / `Medium` / `High`), `Sharpen` (`Off` / `Subtle` / `Strong`), and model preset (`Photo` vs `Art / Anime`).
-  - **Open-source engine candidates**:
-    - Standalone CLI binaries (`realesrgan-ncnn-vulkan` / `waifu2x-ncnn-vulkan`) for portable Vulkan GPU inference without CUDA dependencies (invoked via `ProcessStartInfo.ArgumentList`, matching the existing `FFmpegService` pattern).
-    - Or `Microsoft.ML.OnnxRuntime` (DirectML/CPU) combined with bundled FFmpeg post-processing filters (`nlmeans` / `nlmeans_vulkan`, `hqdn3d`, `cas` Contrast Adaptive Sharpen, `unsharp`).
+  - Configurable effects: `Denoise` (`Off` / `Low` / `Medium` / `High`), `Sharpen` (`Off` / `Subtle` / `Strong`), model preset (`Photo` vs `Art / Anime`), and output format (`PNG` / `WebP`).
+  - **Engine**: Portable `realesrgan-ncnn-vulkan` (`UpscalerBootstrapper` + `scripts/ensure-upscaler.ps1`) with automatic alpha-safe FFmpeg fallback (`hqdn3d` / `deblock` / `cas` + `lanczos`).
   - **Resource & Telegram guardrails**:
     - Dedicated `SemaphoreSlim` (`MaxConcurrentUpscales = 1`) separate from `_ffmpegSemaphore`.
-    - Max input resolution cap (e.g. `2048×2048`) and tiled inference (`-t 256`/`512`) to prevent VRAM/RAM exhaustion on the host.
-    - Output sent as uncompressed document (`SendDocument`, PNG/WebP) so Telegram does not JPEG-recompress upscaled results.
+    - Max input resolution cap (`MaxUpscaleInputDimension = 2048`) and tiled inference (`UpscaleTileSize = 256`).
+    - Output sent as uncompressed document (`SendDocument`, `PNG`/`WebP`, with `disableContentTypeDetection: true` and 48 MB PNG→WebP fallback).
 
 ---
 

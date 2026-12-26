@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Image Upscale & Restoration Mode (`/upscale`)**:
+  - Dedicated mode isolated from Sticker Mode (`BotWorkMode.Sticker` / `BotWorkMode.Upscale`) with persisted settings (`UpscaleScale`: `1x`/`2x`, `UpscaleModel`: `Photo`/`ArtAnime`, `UpscaleDenoise`: `Off`/`Low`/`Medium`/`High`, `UpscaleSharpen`: `Off`/`Subtle`/`Strong`, `UpscaleFormat`: `Png`/`Webp`) and automatic SQLite `ALTER TABLE` migrations.
+  - Added `UpscalerBootstrapper` (`tools/realesrgan/win-x64/`) + standalone `scripts/ensure-upscaler.ps1` for portable `realesrgan-ncnn-vulkan` (`v0.2.5.0`) auto-download, with safe Zip extraction and manifest tracking.
+  - Added `ImageUpscalerService` with alpha-safe FFmpeg pre/post-processing (`hqdn3d` / `deblock` split/merge on alpha plane, `cas` Contrast Adaptive Sharpen), Real-ESRGAN Vulkan inference (`-t 256`), automatic FFmpeg Lanczos fallback when Vulkan/binaries are unavailable, `MaxUpscaleInputDimension` (`2048px`) guard, and 48 MB PNG→WebP Telegram safety fallback.
+  - Added dedicated `_upscaleSemaphore` (`MaxConcurrentUpscales = 1`), `/upscale` command (menu + reply/caption support), `ImagesUpscaled` stat, `/status` engine/slot info, and `ProcessingSummaryFormatter.FormatUpscaleHtml` Dev Summary support.
 - **Dev Mode Processing Summary (Debug Diagnostics)**:
   - Added `ProcessingSummaryFormatter` (`TelegramHandlerBot.Core`) and nullable `BotSettings.DevProcessingSummary` override (auto-enabled in `#if DEBUG` builds or `IHostEnvironment.IsDevelopment()`, disabled in Release + Production).
   - Added `FFmpegService.GetMediaDimensionsAsync` (`ffprobe`) and encode timing (`Stopwatch`) to report input/output format, file sizes, final resolution, and active settings.

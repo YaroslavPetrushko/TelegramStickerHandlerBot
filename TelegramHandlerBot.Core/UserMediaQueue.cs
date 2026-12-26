@@ -11,6 +11,7 @@ public class QueueItem
     public UserSettings Settings { get; set; } = null!;
     public CancellationToken CancellationToken { get; set; }
     public Telegram.Bot.Types.Sticker? RawSticker { get; set; }
+    public bool IsUpscaleRequest { get; init; }
 }
 
 public class UserMediaQueue

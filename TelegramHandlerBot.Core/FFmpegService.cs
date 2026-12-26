@@ -11,6 +11,8 @@ public class FFmpegService
     private readonly string _ffprobePath;
     private readonly int _processTimeoutSeconds;
 
+    public string FFmpegPath => _ffmpegPath;
+
     public FFmpegService(ILogger<FFmpegService> logger, IOptions<BotSettings> botSettings)
     {
         _logger = logger;
@@ -265,6 +267,77 @@ public class FFmpegService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to probe dimensions of {MediaPath} using ffprobe.", mediaPath);
+        }
+
+        return null;
+    }
+
+    public sealed record ImageProbeInfo(int Width, int Height, bool HasAlpha);
+
+    public async Task<ImageProbeInfo?> ProbeImageInfoAsync(string imagePath, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
+            return null;
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = GetFfprobePath(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        foreach (var arg in new[]
+        {
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width,height,pix_fmt",
+            "-of", "csv=p=0",
+            imagePath
+        })
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        try
+        {
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+
+            var readOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await WaitForProcessWithCancellationAsync(process, cancellationToken, TimeSpan.FromSeconds(Math.Min(15, _processTimeoutSeconds)));
+            var output = (await readOutputTask).Trim();
+
+            if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
+            {
+                var line = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0];
+                var parts = line.Split(',');
+                if (parts.Length >= 3 &&
+                    int.TryParse(parts[0].Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int width) &&
+                    int.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int height) &&
+                    width > 0 && height > 0)
+                {
+                    var pixFmt = parts[2].Trim().ToLowerInvariant();
+                    bool hasAlpha = pixFmt.Contains("rgba") ||
+                                    pixFmt.Contains("bgra") ||
+                                    pixFmt.Contains("argb") ||
+                                    pixFmt.Contains("abgr") ||
+                                    pixFmt.Contains("yuva") ||
+                                    pixFmt.Contains("pal8") ||
+                                    pixFmt.Contains("ya8") ||
+                                    pixFmt.Contains("gbrap");
+                    return new ImageProbeInfo(width, height, hasAlpha);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to probe image info of {ImagePath} using ffprobe.", imagePath);
         }
 
         return null;

@@ -22,7 +22,9 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
 
 // Register FFmpeg, Settings, and Update handling services
 builder.Services.AddSingleton<FFmpegBootstrapper>();
+builder.Services.AddSingleton<UpscalerBootstrapper>();
 builder.Services.AddSingleton<FFmpegService>();
+builder.Services.AddSingleton<ImageUpscalerService>();
 builder.Services.AddSingleton<UserSettingsService>();
 builder.Services.AddSingleton<StickerPackManagerService>();
 builder.Services.AddSingleton<UpdateHandler>();
@@ -33,4 +35,5 @@ builder.Services.AddHostedService<StickerStatsSchedulerService>();
 
 var host = builder.Build();
 await host.Services.GetRequiredService<FFmpegBootstrapper>().EnsureAvailableAsync();
+await host.Services.GetRequiredService<UpscalerBootstrapper>().EnsureAvailableAsync();
 await host.RunAsync();

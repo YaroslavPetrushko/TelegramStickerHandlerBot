@@ -18,7 +18,9 @@ public class UpdateHandler
 
     // Limit concurrent FFmpeg / media processing processes to protect CPU from overload
     private readonly SemaphoreSlim _ffmpegSemaphore;
+    private readonly SemaphoreSlim _upscaleSemaphore;
     private readonly FFmpegService _ffmpegService;
+    private readonly ImageUpscalerService _upscalerService;
     private readonly ILogger<UpdateHandler> _logger;
 
     // Per-user sequential media processing queues (rate limiting)
@@ -30,6 +32,7 @@ public class UpdateHandler
     public UpdateHandler(
         ITelegramBotClient bot,
         FFmpegService ffmpegService,
+        ImageUpscalerService upscalerService,
         UserSettingsService userSettingsService,
         StickerPackManagerService packManager,
         IOptions<BotSettings> botSettings,
@@ -38,6 +41,7 @@ public class UpdateHandler
     {
         _bot = bot;
         _ffmpegService = ffmpegService;
+        _upscalerService = upscalerService;
         _userSettingsService = userSettingsService;
         _packManager = packManager;
         _botSettings = botSettings.Value;
@@ -45,8 +49,10 @@ public class UpdateHandler
         _logger = logger;
 
         var maxEncodes = _botSettings.MaxConcurrentEncodes > 0 ? _botSettings.MaxConcurrentEncodes : 2;
+        var maxUpscales = _botSettings.MaxConcurrentUpscales > 0 ? _botSettings.MaxConcurrentUpscales : 1;
 
         _ffmpegSemaphore = new SemaphoreSlim(maxEncodes, maxEncodes);
+        _upscaleSemaphore = new SemaphoreSlim(maxUpscales, maxUpscales);
     }
 
     public async Task HandleUpdateAsync(Update update, CancellationToken cancellationToken)
@@ -117,6 +123,12 @@ public class UpdateHandler
                 return;
             }
 
+            if (IsUpscaleCommand(text))
+            {
+                await HandleUpscaleCommandAsync(message, settings, cancellationToken);
+                return;
+            }
+
             if (text.StartsWith("/packs"))
             {
                 if (userId > 0) await _packManager.SendPacksMenuAsync(chatId, userId, null, cancellationToken);
@@ -167,6 +179,7 @@ public class UpdateHandler
                 var mediaReceived = stats["MediaReceived"];
                 var stickersCreated = stats["StickersCreated"];
                 var stickersReformatted = stats["StickersReformatted"];
+                var imagesUpscaled = stats.GetValueOrDefault("ImagesUpscaled");
                 var bytes = stats["ProcessedBytes"];
 
                 string volumeText;
@@ -187,11 +200,13 @@ public class UpdateHandler
                       $"• Отримано медіа: {mediaReceived}\n" +
                       $"• Створено стікерів (з медіа): {stickersCreated}\n" +
                       $"• Реформатовано стікерів: {stickersReformatted}\n" +
+                      $"• Збільшено зображень (Upscale): {imagesUpscaled}\n" +
                       $"• Обсяг оброблених файлів: {volumeText}"
                     : $"📊 <b>Global Bot Statistics:</b>\n\n" +
                       $"• Media received: {mediaReceived}\n" +
                       $"• Stickers created (from media): {stickersCreated}\n" +
                       $"• Stickers reformatted: {stickersReformatted}\n" +
+                      $"• Images upscaled: {imagesUpscaled}\n" +
                       $"• Processed files volume: {volumeText}";
 
                 await _bot.SendMessage(
@@ -215,10 +230,17 @@ public class UpdateHandler
                     if (q.IsActive)
                         activeUsers++;
 
+                var maxUpscales = _botSettings.MaxConcurrentUpscales > 0 ? _botSettings.MaxConcurrentUpscales : 1;
+                var engineLabel = _upscalerService.IsAiEngineAvailable
+                    ? "Real-ESRGAN (Vulkan)"
+                    : "FFmpeg (Lanczos Fallback)";
+
                 var statusText = $"🏥 <b>Bot Status (Health Check)</b>\n\n" +
                                  $"• <b>Status:</b> Healthy\n" +
                                  $"• <b>Active Users in Queue:</b> {activeUsers}\n" +
                                  $"• <b>FFmpeg Semaphore Slots:</b> {_ffmpegSemaphore.CurrentCount} / {_botSettings.MaxConcurrentEncodes} available\n" +
+                                 $"• <b>Upscale Semaphore Slots:</b> {_upscaleSemaphore.CurrentCount} / {maxUpscales} available\n" +
+                                 $"• <b>Upscaler Engine:</b> <code>{StickerStatsFormatter.EscapeHtml(engineLabel)}</code>\n" +
                                  $"• <b>Max User Queue Limit:</b> {(_botSettings.MaxUserQueueLimit > 0 ? _botSettings.MaxUserQueueLimit : 2)}\n" +
                                  $"• <b>Process Timeout:</b> {(_botSettings.ProcessTimeoutSeconds > 0 ? _botSettings.ProcessTimeoutSeconds : 60)}s\n" +
                                  $"• <b>Memory Usage:</b> {GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB";
@@ -331,11 +353,20 @@ public class UpdateHandler
             }
         }
 
-        // Check caption commands (e.g. /sticker sent as media caption)
-        if (message.Caption is { } caption && IsStickerCommand(caption))
+        // Check caption commands (e.g. /sticker or /upscale sent as media caption)
+        if (message.Caption is { } caption)
         {
-            await HandleStickerCommandAsync(message, settings, cancellationToken);
-            return;
+            if (IsStickerCommand(caption))
+            {
+                await HandleStickerCommandAsync(message, settings, cancellationToken);
+                return;
+            }
+
+            if (IsUpscaleCommand(caption))
+            {
+                await HandleUpscaleCommandAsync(message, settings, cancellationToken);
+                return;
+            }
         }
 
         // Check if user has an active add-pack session
@@ -351,9 +382,31 @@ public class UpdateHandler
         if (message.Chat.Type != ChatType.Private || userId <= 0)
             return;
 
-        var media = ExtractMedia(message, settings);
+        var isUpscaleMode = settings.WorkMode == BotWorkMode.Upscale;
+        var media = isUpscaleMode ? ExtractImageForUpscale(message) : ExtractMedia(message, settings);
         if (media == null)
         {
+            if (isUpscaleMode && HasMedia(message))
+            {
+                var switchKeyboard = new InlineKeyboardMarkup(new[]
+                {
+                    new[]
+                    {
+                        InlineKeyboardButton.WithCallbackData(
+                            Localization.Get("BtnSwitchToStickers", settings.Language),
+                            $"ups_mode:sticker:{userId}")
+                    }
+                });
+                await _bot.SendMessage(
+                    chatId,
+                    Localization.Get("UpscaleImagesOnlyWarning", settings.Language),
+                    replyMarkup: switchKeyboard,
+                    replyParameters: new ReplyParameters { MessageId = message.Id },
+                    cancellationToken: cancellationToken
+                );
+                return;
+            }
+
             await _bot.SendMessage(
                 chatId,
                 Localization.Get("FallbackPrompt", settings.Language),
@@ -397,7 +450,8 @@ public class UpdateHandler
             Extension = media.Extension,
             Settings = settings,
             CancellationToken = cancellationToken,
-            RawSticker = media.RawSticker
+            RawSticker = media.RawSticker,
+            IsUpscaleRequest = isUpscaleMode
         };
 
         await EnqueueMediaItemAsync(userId, queueItem, settings, cancellationToken);
@@ -415,7 +469,10 @@ public class UpdateHandler
             {
                 try
                 {
-                    if (item.RawSticker != null)
+                    if (item.IsUpscaleRequest)
+                        await ProcessImageUpscaleAsync(item.ChatId, item.UserId, item.MessageId, item.FileId,
+                            item.Extension, item.Settings, token);
+                    else if (item.RawSticker != null)
                         await FetchAndSendOriginalStickerAsync(item.ChatId, item.MessageId, item.RawSticker,
                             item.Settings, token);
                     else
@@ -474,6 +531,149 @@ public class UpdateHandler
         catch (Exception devEx)
         {
             _logger.LogWarning(devEx, "Failed to send dev processing summary for chat {ChatId}.", chatId);
+        }
+    }
+
+    private async Task ProcessImageUpscaleAsync(
+        long chatId,
+        long userId,
+        int messageId,
+        string fileId,
+        string extension,
+        UserSettings settings,
+        CancellationToken cancellationToken)
+    {
+        Message? progressMessage = null;
+        string? tempInputPath = null;
+        string? tempOutputPath = null;
+
+        try
+        {
+            _userSettingsService.IncrementStat("MediaReceived");
+
+            progressMessage = await _bot.SendMessage(
+                chatId,
+                Localization.Get("UpscaleProcessing", settings.Language),
+                replyParameters: new ReplyParameters { MessageId = messageId },
+                cancellationToken: cancellationToken
+            );
+
+            var file = await _bot.GetFile(fileId, cancellationToken);
+            if (string.IsNullOrEmpty(file.FilePath))
+                throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
+
+            if (file.FileSize.HasValue)
+                _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
+
+            var tempDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
+            Directory.CreateDirectory(tempDir);
+
+            tempInputPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{extension}");
+            var outputBasePath = Path.Combine(tempDir, $"{Guid.NewGuid()}_upscaled");
+
+            using (var inputFs = new FileStream(tempInputPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await _bot.DownloadFile(file.FilePath, inputFs, cancellationToken);
+            }
+
+            _logger.LogInformation("Chat {ChatId} (user {UserId}) waiting for Upscale slot...", chatId, userId);
+            await _upscaleSemaphore.WaitAsync(cancellationToken);
+            _logger.LogInformation("Chat {ChatId} acquired Upscale slot. Starting upscale.", chatId);
+
+            UpscaleResult result;
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                result = await _upscalerService.UpscaleImageAsync(
+                    tempInputPath,
+                    outputBasePath,
+                    settings.UpscaleScale,
+                    settings.UpscaleModel,
+                    settings.UpscaleDenoise,
+                    settings.UpscaleSharpen,
+                    settings.UpscaleFormat,
+                    cancellationToken);
+                sw.Stop();
+                tempOutputPath = result.OutputPath;
+            }
+            finally
+            {
+                _upscaleSemaphore.Release();
+                _logger.LogInformation("Chat {ChatId} released Upscale slot.", chatId);
+            }
+
+            string? devSummaryHtml = null;
+            if (ShouldSendDevSummary())
+            {
+                var inputBytes = File.Exists(tempInputPath) ? new FileInfo(tempInputPath).Length : 0L;
+                devSummaryHtml = ProcessingSummaryFormatter.FormatUpscaleHtml(new UpscaleSummaryInfo(
+                    extension,
+                    result.EngineName,
+                    inputBytes,
+                    result.OutputBytes,
+                    result.InputWidth,
+                    result.InputHeight,
+                    result.OutputWidth,
+                    result.OutputHeight,
+                    result.OutputExtension,
+                    sw.Elapsed,
+                    settings));
+            }
+
+            using (var outFs = new FileStream(result.OutputPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                await _bot.SendDocument(
+                    chatId,
+                    InputFile.FromStream(outFs, $"upscaled{result.OutputExtension}"),
+                    caption: devSummaryHtml,
+                    parseMode: devSummaryHtml != null ? ParseMode.Html : ParseMode.None,
+                    replyParameters: new ReplyParameters { MessageId = messageId },
+                    disableContentTypeDetection: true,
+                    cancellationToken: cancellationToken
+                );
+            }
+
+            _userSettingsService.IncrementStat("ImagesUpscaled");
+            await _bot.DeleteMessage(chatId, progressMessage.Id, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Image upscale cancelled for chat {ChatId}, message {MessageId}", chatId, messageId);
+            if (progressMessage != null)
+            {
+                try { await _bot.DeleteMessage(chatId, progressMessage.Id, CancellationToken.None); } catch { }
+            }
+        }
+        catch (UpscaleInputTooLargeException tooLargeEx)
+        {
+            var msg = Localization.Format("UpscaleInputTooLarge", settings.Language,
+                tooLargeEx.Width, tooLargeEx.Height, tooLargeEx.MaxDimension);
+            if (progressMessage != null)
+            {
+                try { await _bot.EditMessageText(chatId, progressMessage.Id, msg, cancellationToken: cancellationToken); } catch { }
+            }
+            else
+            {
+                await _bot.SendMessage(chatId, msg, replyParameters: new ReplyParameters { MessageId = messageId }, cancellationToken: cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error upscaling image for chat {ChatId}, message {MessageId}", chatId, messageId);
+            var errorUserMsg = Localization.Format("ErrorProcessing", settings.Language, ex.Message);
+            if (progressMessage != null)
+            {
+                try { await _bot.EditMessageText(chatId, progressMessage.Id, errorUserMsg, cancellationToken: cancellationToken); } catch { }
+            }
+            else
+            {
+                await _bot.SendMessage(chatId, errorUserMsg, replyParameters: new ReplyParameters { MessageId = messageId }, cancellationToken: cancellationToken);
+            }
+        }
+        finally
+        {
+            TryDeleteFile(tempInputPath);
+            TryDeleteFile(tempOutputPath);
         }
     }
 
@@ -1048,6 +1248,136 @@ public class UpdateHandler
         return false;
     }
 
+    private bool IsUpscaleCommand(string text)
+    {
+        var cmd = text.Trim().Split(' ', 2)[0];
+        if (cmd.Equals("/upscale", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (cmd.StartsWith("/upscale@", StringComparison.OrdinalIgnoreCase))
+        {
+            var botPart = cmd["/upscale@".Length..];
+            if (string.IsNullOrWhiteSpace(_botSettings.BotUsername))
+                return true;
+
+            var cleanBot = _botSettings.BotUsername.TrimStart('@');
+            return botPart.Equals(cleanBot, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static ExtractedMedia? ExtractImageForUpscale(Message message)
+    {
+        if (message.Photo is { Length: > 0 } photoSizes)
+        {
+            var largestPhoto = photoSizes[^1];
+            return new ExtractedMedia
+            {
+                FileId = largestPhoto.FileId,
+                FileSize = largestPhoto.FileSize,
+                IsPhoto = true,
+                Extension = ".jpg"
+            };
+        }
+
+        if (message.Document is { } document)
+        {
+            var mime = document.MimeType ?? "";
+            var fileName = document.FileName ?? "";
+
+            if (mime.Contains("gif", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))
+            {
+                var imageExtension =
+                    mime.Contains("webp", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
+                        ? ".webp"
+                        : mime.Contains("png", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                            ? ".png"
+                            : ".jpg";
+
+                return new ExtractedMedia
+                {
+                    FileId = document.FileId,
+                    FileSize = document.FileSize,
+                    IsPhoto = true,
+                    Extension = imageExtension
+                };
+            }
+        }
+
+        if (message.Sticker is { IsVideo: false, IsAnimated: false } staticSticker)
+        {
+            return new ExtractedMedia
+            {
+                FileId = staticSticker.FileId,
+                FileSize = staticSticker.FileSize,
+                IsPhoto = true,
+                Extension = ".webp"
+            };
+        }
+
+        return null;
+    }
+
+    private async Task HandleUpscaleCommandAsync(Message message, UserSettings settings, CancellationToken cancellationToken)
+    {
+        var chatId = message.Chat.Id;
+        var userId = message.From?.Id ?? 0;
+        if (userId <= 0)
+            return;
+
+        // Reply or captioned media -> directly upscale that image once (without toggling WorkMode)
+        var targetMessage = message.ReplyToMessage ?? (HasMedia(message) ? message : null);
+        if (targetMessage == null)
+        {
+            await SendUpscaleMenuAsync(chatId, userId, null, cancellationToken, replyToMessageId: message.Id, ownerUserId: userId);
+            return;
+        }
+
+        var media = ExtractImageForUpscale(targetMessage);
+        if (media == null)
+        {
+            await _bot.SendMessage(
+                chatId,
+                Localization.Get("UpscaleImagesOnlyWarning", settings.Language),
+                replyParameters: new ReplyParameters { MessageId = message.Id },
+                cancellationToken: cancellationToken
+            );
+            return;
+        }
+
+        if (media.FileSize.HasValue && media.FileSize.Value > 20 * 1024 * 1024)
+        {
+            await _bot.SendMessage(
+                chatId,
+                Localization.Get("ErrorFileTooLarge", settings.Language),
+                replyParameters: new ReplyParameters { MessageId = message.Id },
+                cancellationToken: cancellationToken
+            );
+            return;
+        }
+
+        await EnqueueMediaItemAsync(userId, new QueueItem
+        {
+            ChatId = chatId,
+            UserId = userId,
+            MessageId = message.Id,
+            FileId = media.FileId,
+            IsPhoto = true,
+            Extension = media.Extension,
+            Settings = settings,
+            CancellationToken = cancellationToken,
+            IsUpscaleRequest = true
+        }, settings, cancellationToken);
+    }
+
     private static bool HasMedia(Message message) =>
         message.Photo is { Length: > 0 } ||
         message.Video != null ||
@@ -1281,7 +1611,7 @@ public class UpdateHandler
     private static bool TryGetSettingsOwnerId(string data, Message? message, out long ownerId)
     {
         ownerId = 0;
-        if (!data.StartsWith("set_"))
+        if (!data.StartsWith("set_") && !data.StartsWith("ups_"))
             return false;
 
         var parts = data.Split(':');
@@ -1459,7 +1789,9 @@ public class UpdateHandler
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnAspectRatio", settings.Language),
-                    $"set_menu:aspect:{ownerId}")
+                    $"set_menu:aspect:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpscaleMode", settings.Language),
+                    $"ups_menu:main:{ownerId}")
             },
             new[]
             {
@@ -1974,6 +2306,120 @@ public class UpdateHandler
         );
     }
 
+    private async Task SendUpscaleMenuAsync(
+        long chatId,
+        long userId,
+        int? editMessageId,
+        CancellationToken cancellationToken,
+        int? replyToMessageId = null,
+        long? ownerUserId = null)
+    {
+        var ownerId = ownerUserId ?? userId;
+        var settings = _userSettingsService.GetSettings(ownerId);
+        var isUpscaleOn = settings.WorkMode == BotWorkMode.Upscale;
+        var statusText = Localization.Get(isUpscaleOn ? "UpscaleStatusOn" : "UpscaleStatusOff", settings.Language);
+        var engineLabel = _upscalerService.IsAiEngineAvailable
+            ? "Real-ESRGAN (Vulkan)"
+            : "FFmpeg (Lanczos Fallback)";
+        var maxDim = _botSettings.MaxUpscaleInputDimension > 0 ? _botSettings.MaxUpscaleInputDimension : 2048;
+
+        var text = Localization.Format(
+            "UpscaleMenuTitle",
+            settings.Language,
+            statusText,
+            StickerStatsFormatter.EscapeHtml(engineLabel),
+            maxDim);
+
+        string Mark(bool active) => active ? " ✅" : "";
+
+        var modeButton = isUpscaleOn
+            ? InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsDisable", settings.Language), $"ups_mode:sticker:{ownerId}")
+            : InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsEnable", settings.Language), $"ups_mode:upscale:{ownerId}");
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[] { modeButton },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsScale1x", settings.Language)}{Mark(settings.UpscaleScale == UpscaleFactor.Restore1x)}",
+                    $"ups_val:scale:1:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsScale2x", settings.Language)}{Mark(settings.UpscaleScale == UpscaleFactor.Upscale2x)}",
+                    $"ups_val:scale:2:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsModelPhoto", settings.Language)}{Mark(settings.UpscaleModel == UpscaleModelPreset.Photo)}",
+                    $"ups_val:model:photo:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsModelAnime", settings.Language)}{Mark(settings.UpscaleModel == UpscaleModelPreset.ArtAnime)}",
+                    $"ups_val:model:anime:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsDenoiseOff", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Off)}",
+                    $"ups_val:denoise:off:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsDenoiseLow", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Low)}",
+                    $"ups_val:denoise:low:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsDenoiseMed", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Medium)}",
+                    $"ups_val:denoise:med:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsDenoiseHigh", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.High)}",
+                    $"ups_val:denoise:high:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsSharpenOff", settings.Language)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Off)}",
+                    $"ups_val:sharpen:off:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsSharpenSubtle", settings.Language)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Subtle)}",
+                    $"ups_val:sharpen:subtle:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsSharpenStrong", settings.Language)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Strong)}",
+                    $"ups_val:sharpen:strong:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsFmtPng", settings.Language)}{Mark(settings.UpscaleFormat == UpscaleOutputFormat.Png)}",
+                    $"ups_val:fmt:png:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnUpsFmtWebp", settings.Language)}{Mark(settings.UpscaleFormat == UpscaleOutputFormat.Webp)}",
+                    $"ups_val:fmt:webp:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsReset", settings.Language), $"ups_val:reset:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBackToStickers", settings.Language), $"set_menu:main:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.Language), $"ups_close:{ownerId}")
+            }
+        });
+
+        if (editMessageId.HasValue)
+        {
+            await SafeEditMessageTextAsync(chatId, editMessageId.Value, text, ParseMode.Html, keyboard, cancellationToken);
+        }
+        else
+        {
+            await _bot.SendMessage(
+                chatId,
+                text,
+                ParseMode.Html,
+                replyMarkup: keyboard,
+                replyParameters: replyToMessageId.HasValue ? new ReplyParameters { MessageId = replyToMessageId.Value } : null,
+                cancellationToken: cancellationToken);
+        }
+    }
+
     private async Task SafeEditMessageTextAsync(
         long chatId,
         int messageId,
@@ -2015,8 +2461,8 @@ public class UpdateHandler
 
         _logger.LogInformation("Callback query '{Data}' received from user {UserId}", data, userId);
 
-        // Security check for /settings menu: only the invoking user can interact with their settings
-        if (data.StartsWith("set_"))
+        // Security check for /settings and /upscale menus: only the invoking user can interact with their settings
+        if (data.StartsWith("set_") || data.StartsWith("ups_"))
         {
             if (TryGetSettingsOwnerId(data, query.Message as Message, out var ownerId))
             {
@@ -2033,6 +2479,86 @@ public class UpdateHandler
                     return;
                 }
             }
+        }
+
+        if (data.StartsWith("ups_close"))
+        {
+            try
+            {
+                await _bot.DeleteMessage(chatId, messageId, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to delete upscale menu message.");
+            }
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
+        if (data.StartsWith("ups_menu:main"))
+        {
+            await SendUpscaleMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
+        if (data.StartsWith("ups_mode:"))
+        {
+            var modeParts = data.Split(':');
+            var targetMode = modeParts.Length >= 2 && modeParts[1] == "upscale"
+                ? BotWorkMode.Upscale
+                : BotWorkMode.Sticker;
+            _userSettingsService.UpdateSettings(userId, s => s.WorkMode = targetMode);
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            await SendUpscaleMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+            return;
+        }
+
+        if (data.StartsWith("ups_val:"))
+        {
+            if (data.StartsWith("ups_val:reset"))
+            {
+                _userSettingsService.ResetUpscaleSettings(userId);
+                var updated = _userSettingsService.GetSettings(userId);
+                await SendUpscaleMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+                await _bot.AnswerCallbackQuery(query.Id, Localization.Get("UpscaleResetAlert", updated.Language), cancellationToken: cancellationToken);
+                return;
+            }
+
+            var upsParts = data.Split(':');
+            if (upsParts.Length >= 3)
+            {
+                var cat = upsParts[1];
+                var val = upsParts[2];
+                _userSettingsService.UpdateSettings(userId, s =>
+                {
+                    if (cat == "scale")
+                        s.UpscaleScale = val == "1" ? UpscaleFactor.Restore1x : UpscaleFactor.Upscale2x;
+                    else if (cat == "model")
+                        s.UpscaleModel = val == "anime" ? UpscaleModelPreset.ArtAnime : UpscaleModelPreset.Photo;
+                    else if (cat == "denoise")
+                        s.UpscaleDenoise = val switch
+                        {
+                            "low" => UpscaleDenoiseLevel.Low,
+                            "med" => UpscaleDenoiseLevel.Medium,
+                            "high" => UpscaleDenoiseLevel.High,
+                            _ => UpscaleDenoiseLevel.Off
+                        };
+                    else if (cat == "sharpen")
+                        s.UpscaleSharpen = val switch
+                        {
+                            "subtle" => UpscaleSharpenLevel.Subtle,
+                            "strong" => UpscaleSharpenLevel.Strong,
+                            _ => UpscaleSharpenLevel.Off
+                        };
+                    else if (cat == "fmt")
+                        s.UpscaleFormat = val == "webp" ? UpscaleOutputFormat.Webp : UpscaleOutputFormat.Png;
+                });
+            }
+
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            await SendUpscaleMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+            return;
         }
 
         if (data.StartsWith("set_menu:stickerpacks"))

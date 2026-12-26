@@ -65,6 +65,13 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 
 ---
 
+### 🔍 Image Upscale & Restoration Mode (`/upscale`)
+- Dedicated mode isolated from Sticker Mode with its own settings (`1x Restore` / `2x Upscale`, `Photo` / `Art & Anime` models, `Denoise`, `Sharpen`, `PNG` / `WebP` output).
+- Powered by portable **`realesrgan-ncnn-vulkan`** (Vulkan GPU, auto-downloaded to `tools/realesrgan/win-x64/` or via `scripts/ensure-upscaler.ps1`) with automatic alpha-safe **FFmpeg** fallback (`deblock` / `hqdn3d` / `cas` + `lanczos`).
+- Guarded by a dedicated `MaxConcurrentUpscales` semaphore (default `1`), `MaxUpscaleInputDimension` (`2048px`), tiled inference (`UpscaleTileSize = 256`), and uncompressed `SendDocument` delivery (with 48 MB PNG→WebP fallback).
+
+---
+
 ### 🛡️ Concurrency, DoS Protection & Resilience
 - **Per-User Sequential Queue (`UserMediaQueue`)**: Eliminates race conditions and guarantees FIFO order for each user's submissions.
 - **Rate Limiting & Flood Protection**: Rejects extra requests when a user's queue exceeds `MaxUserQueueLimit`.
@@ -97,8 +104,11 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 ├── TelegramHandlerBot.csproj        # Worker Service host project file
 ├── appsettings.json                 # Bot settings (Token, Username, AdminId, Limits, FFmpeg options)
 ├── scripts/
-│   └── ensure-ffmpeg.ps1            # Standalone CLI downloader/updater for shared FFmpeg binaries
-├── tools/ffmpeg/win-x64/            # Single shared FFmpeg full_build-shared folder (auto-managed)
+│   ├── ensure-ffmpeg.ps1            # Standalone CLI downloader/updater for shared FFmpeg binaries
+│   └── ensure-upscaler.ps1          # Standalone CLI downloader for portable Real-ESRGAN (Vulkan)
+├── tools/
+│   ├── ffmpeg/win-x64/              # Single shared FFmpeg full_build-shared folder (auto-managed)
+│   └── realesrgan/win-x64/          # Portable Real-ESRGAN ncnn-vulkan + models (auto-managed)
 ├── Services/                        # Host layer (UpdateHandler, BotBackgroundService, PackManager, Scheduler)
 ├── TelegramHandlerBot.Core/         # Core class library (FFmpegService, FFmpegBootstrapper, SQLite, Parser, Formatter, Localization, Queue)
 └── TelegramHandlerBot.Tests/        # xUnit unit & FFmpeg integration test suite
@@ -146,6 +156,7 @@ dotnet run
 ### User Commands
 - `/start` - Sends welcome message and usage instructions.
 - `/sticker` - Creates a video sticker from replied media in group or private chats using your individual conversion settings.
+- `/upscale` - Opens the Image Upscale & Restoration Mode menu (`1x`/`2x`), or upscales replied/captioned image media directly.
 - `/settings` - Displays interactive inline keyboard menu for media conversion.
 - `/stats` - Displays global bot statistics (media received, stickers created, reformatted, total volume).
 - `/cancel` - Aborts the user's currently processing and queued tasks.

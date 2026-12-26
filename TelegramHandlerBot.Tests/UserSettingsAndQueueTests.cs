@@ -55,6 +55,12 @@ public sealed class UserSettingsAndQueueTests : IDisposable
             s.ChromaTolerance = ChromaKeyTolerance.High;
             s.VideoFormat = VideoOutputFormat.Gif;
             s.AspectRatio = AspectRatioPreset.Portrait9x16;
+            s.WorkMode = BotWorkMode.Upscale;
+            s.UpscaleScale = UpscaleFactor.Restore1x;
+            s.UpscaleModel = UpscaleModelPreset.ArtAnime;
+            s.UpscaleDenoise = UpscaleDenoiseLevel.High;
+            s.UpscaleSharpen = UpscaleSharpenLevel.Strong;
+            s.UpscaleFormat = UpscaleOutputFormat.Webp;
             s.IsWhitelisted = true;
         });
 
@@ -73,14 +79,33 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.Equal(ChromaKeyTolerance.High, loaded.ChromaTolerance);
         Assert.Equal(VideoOutputFormat.Gif, loaded.VideoFormat);
         Assert.Equal(AspectRatioPreset.Portrait9x16, loaded.AspectRatio);
+        Assert.Equal(BotWorkMode.Upscale, loaded.WorkMode);
+        Assert.Equal(UpscaleFactor.Restore1x, loaded.UpscaleScale);
+        Assert.Equal(UpscaleModelPreset.ArtAnime, loaded.UpscaleModel);
+        Assert.Equal(UpscaleDenoiseLevel.High, loaded.UpscaleDenoise);
+        Assert.Equal(UpscaleSharpenLevel.Strong, loaded.UpscaleSharpen);
+        Assert.Equal(UpscaleOutputFormat.Webp, loaded.UpscaleFormat);
         Assert.True(loaded.IsWhitelisted);
 
+        // ResetUpscaleSettings only resets upscale parameters (keeps WorkMode & Sticker settings)
+        reloadedSvc.ResetUpscaleSettings(42);
+        var afterUpscaleReset = reloadedSvc.GetSettings(42);
+        Assert.Equal(BotWorkMode.Upscale, afterUpscaleReset.WorkMode);
+        Assert.Equal(AspectRatioPreset.Portrait9x16, afterUpscaleReset.AspectRatio);
+        Assert.Equal(UpscaleFactor.Upscale2x, afterUpscaleReset.UpscaleScale);
+        Assert.Equal(UpscaleModelPreset.Photo, afterUpscaleReset.UpscaleModel);
+        Assert.Equal(UpscaleDenoiseLevel.Off, afterUpscaleReset.UpscaleDenoise);
+        Assert.Equal(UpscaleSharpenLevel.Off, afterUpscaleReset.UpscaleSharpen);
+        Assert.Equal(UpscaleOutputFormat.Png, afterUpscaleReset.UpscaleFormat);
+
         // Legacy VideoFormat = 1 (removed AnimatedWebp) should safely fall back to WebmSticker
-        // and invalid AspectRatio = 999 should safely fall back to Original
+        // and invalid AspectRatio/WorkMode/Upscale values should safely fall back to defaults
         using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
         {
             conn.Open();
-            using var cmd = new SqliteCommand("UPDATE UserSettings SET VideoFormat = 1, AspectRatio = 999 WHERE UserId = 42;", conn);
+            using var cmd = new SqliteCommand(
+                "UPDATE UserSettings SET VideoFormat = 1, AspectRatio = 999, WorkMode = 99, UpscaleScale = 99, UpscaleModel = 99, UpscaleDenoise = 99, UpscaleSharpen = 99, UpscaleFormat = 99 WHERE UserId = 42;",
+                conn);
             Assert.Equal(1, cmd.ExecuteNonQuery());
         }
 
@@ -88,6 +113,12 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         var fallbackSettings = legacyFallbackSvc.GetSettings(42);
         Assert.Equal(VideoOutputFormat.WebmSticker, fallbackSettings.VideoFormat);
         Assert.Equal(AspectRatioPreset.Original, fallbackSettings.AspectRatio);
+        Assert.Equal(BotWorkMode.Sticker, fallbackSettings.WorkMode);
+        Assert.Equal(UpscaleFactor.Upscale2x, fallbackSettings.UpscaleScale);
+        Assert.Equal(UpscaleModelPreset.Photo, fallbackSettings.UpscaleModel);
+        Assert.Equal(UpscaleDenoiseLevel.Off, fallbackSettings.UpscaleDenoise);
+        Assert.Equal(UpscaleSharpenLevel.Off, fallbackSettings.UpscaleSharpen);
+        Assert.Equal(UpscaleOutputFormat.Png, fallbackSettings.UpscaleFormat);
 
         // Reset preserves language & whitelist
         reloadedSvc.ResetSettings(42, preserveLanguage: true);
@@ -106,6 +137,8 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.Equal(ChromaKeyTolerance.Low, afterReset.ChromaTolerance);
         Assert.Equal(VideoOutputFormat.WebmSticker, afterReset.VideoFormat);
         Assert.Equal(AspectRatioPreset.Original, afterReset.AspectRatio);
+        Assert.Equal(BotWorkMode.Sticker, afterReset.WorkMode);
+        Assert.True(reloadedSvc.GetGlobalStats().ContainsKey("ImagesUpscaled"));
     }
 
     [Fact]

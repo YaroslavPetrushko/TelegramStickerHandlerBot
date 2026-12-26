@@ -18,15 +18,17 @@ public static class Localization
         "SubVideoFormatTitle",
         "SubAspectRatioTitle",
         "SubLangTitle",
-        "SubRemoveBgTitle"
+        "SubRemoveBgTitle",
+        "UpscaleMenuTitle",
+        "UpscaleReplyPrompt"
     ];
 
     private static readonly FrozenDictionary<string, FrozenDictionary<BotLanguage, string>> _strings =
         new Dictionary<string, Dictionary<BotLanguage, string>>
         {
         { "Welcome", new() {
-            { BotLanguage.UA, "🎬 <b>Telegram Media Encoder &amp; Stickerpack Stats Bot</b>\n\nЯ можу допомогти вам створювати відеостікери (<code>.webm</code>) з фото, відео або GIF, а також автоматично вести та оновлювати статистику ваших стікерпаків у каналі!\n\n👉 <b>Як користуватися стікерами:</b>\n1. В особистих повідомленнях: надішліть будь-яке фото, відео або GIF.\n2. У групах: надішліть команду /sticker у відповідь на медіа!\n\n📊 <b>Статистика стікерпаків у каналі:</b>\n1. Додайте бота в адміністратори каналу статистики.\n2. Налаштуйте пак через /addpack або /packs.\n3. Пересилайте боту звіти від @Stickers — бот автоматично оновить пост у каналі!\n\n⚙️ <b>Налаштування:</b>\nВикористовуйте команду /settings для налаштувань відео, або /packs для стікерпаків." },
-            { BotLanguage.ENG, "🎬 <b>Telegram Media Encoder &amp; Stickerpack Stats Bot</b>\n\nI can help you create video stickers (<code>.webm</code>) from photos, videos, or GIFs, and automatically track and update sticker pack statistics in your channel!\n\n👉 <b>How to create stickers:</b>\n1. In private chat: send any photo, video, or GIF.\n2. In groups: send the /sticker command as a reply to any media!\n\n📊 <b>Sticker Pack Channel Statistics:</b>\n1. Add the bot as an administrator to your stats channel.\n2. Configure your pack via /addpack or /packs.\n3. Forward reports from @Stickers — the bot will update your channel post automatically!\n\n⚙️ <b>Settings:</b>\nUse /settings for video options, or /packs for sticker pack management." }
+            { BotLanguage.UA, "🎬 <b>Telegram Media Encoder &amp; Stickerpack Stats Bot</b>\n\nЯ можу допомогти вам створювати відеостікери (<code>.webm</code>) з фото, відео або GIF, покращувати зображення через AI Upscale, а також автоматично вести статистику ваших стікерпаків у каналі!\n\n👉 <b>Як користуватися стікерами:</b>\n1. В особистих повідомленнях: надішліть будь-яке фото, відео або GIF.\n2. У групах: надішліть команду /sticker у відповідь на медіа!\n\n🔍 <b>Режим Upscale (1x/2x):</b>\nНадішліть /upscale, щоб увімкнути окремий режим покращення й масштабування зображень.\n\n📊 <b>Статистика стікерпаків у каналі:</b>\n1. Додайте бота в адміністратори каналу статистики.\n2. Налаштуйте пак через /addpack або /packs.\n3. Пересилайте боту звіти від @Stickers — бот автоматично оновить пост у каналі!\n\n⚙️ <b>Налаштування:</b>\nВикористовуйте команду /settings для налаштувань відео, /upscale для апскейлінгу, або /packs для стікерпаків." },
+            { BotLanguage.ENG, "🎬 <b>Telegram Media Encoder &amp; Stickerpack Stats Bot</b>\n\nI can help you create video stickers (<code>.webm</code>) from photos, videos, or GIFs, restore &amp; upscale images via AI Upscale, and automatically track sticker pack statistics in your channel!\n\n👉 <b>How to create stickers:</b>\n1. In private chat: send any photo, video, or GIF.\n2. In groups: send the /sticker command as a reply to any media!\n\n🔍 <b>Upscale Mode (1x/2x):</b>\nSend /upscale to open the dedicated image restoration and upscaling mode.\n\n📊 <b>Sticker Pack Channel Statistics:</b>\n1. Add the bot as an administrator to your stats channel.\n2. Configure your pack via /addpack or /packs.\n3. Forward reports from @Stickers — the bot will update your channel post automatically!\n\n⚙️ <b>Settings:</b>\nUse /settings for video options, /upscale for upscaling, or /packs for sticker pack management." }
         }},
         { "FallbackPrompt", new() {
             { BotLanguage.UA, "👋 Надішліть мені фото, відео, GIF або стікер, і я реформатую його у відеостікер WebM! Ви також можете змінити налаштування за допомогою /settings." },
@@ -95,6 +97,8 @@ public static class Localization
         { "BtnStaticFormat", new() { { BotLanguage.UA, "🖼 Формат фото" }, { BotLanguage.ENG, "🖼 Photo Format" } } },
         { "BtnAspectRatio", new() { { BotLanguage.UA, "✂️ Співвідношення сторін" }, { BotLanguage.ENG, "✂️ Aspect Ratio (Crop)" } } },
         { "BtnPacksChannel", new() { { BotLanguage.UA, "📊 Канал та стікерпаки" }, { BotLanguage.ENG, "📊 Channel & Packs" } } },
+        { "BtnUpscaleMode", new() { { BotLanguage.UA, "🔍 Режим Upscale" }, { BotLanguage.ENG, "🔍 Upscale Mode" } } },
+        { "BtnBackToStickers", new() { { BotLanguage.UA, "🎬 Налаштування стікерів" }, { BotLanguage.ENG, "🎬 Sticker Settings" } } },
         { "BtnResetDefaults", new() { { BotLanguage.UA, "🔄 Скинути налаштування" }, { BotLanguage.ENG, "🔄 Reset Settings" } } },
         { "ResetSuccessAlert", new() { { BotLanguage.UA, "✅ Налаштування скинуто до стандартних!" }, { BotLanguage.ENG, "✅ Settings have been reset to defaults!" } } },
         { "NotYourSettings", new() { { BotLanguage.UA, "Це не ваші налаштування. Викличте команду /settings" }, { BotLanguage.ENG, "These are not your settings. Use the /settings command" } } },
@@ -205,7 +209,37 @@ public static class Localization
         { "BtnTolHigh", new() { { BotLanguage.UA, "🎯 Висока" }, { BotLanguage.ENG, "🎯 High" } } },
         { "TolLow", new() { { BotLanguage.UA, "Низька" }, { BotLanguage.ENG, "Low" } } },
         { "TolMed", new() { { BotLanguage.UA, "Середня" }, { BotLanguage.ENG, "Medium" } } },
-        { "TolHigh", new() { { BotLanguage.UA, "Висока" }, { BotLanguage.ENG, "High" } } }
+        { "TolHigh", new() { { BotLanguage.UA, "Висока" }, { BotLanguage.ENG, "High" } } },
+
+        // Upscale Mode (/upscale)
+        { "UpscaleMenuTitle", new() {
+            { BotLanguage.UA, "🔍 <b>Режим Upscale та відновлення (1x / 2x)</b>\n\nОкремий від стікерів режим для покращення якості фото й ілюстрацій. Результат надсилається без стиснення документом (<code>.png</code> / <code>.webp</code>).\n\n• <b>Статус режиму:</b> {0}\n• <b>Рушій:</b> <code>{1}</code>\n• <b>Макс. вхідна сторона:</b> <code>{2}px</code>\n\n• <b>1x Restore:</b> очищення шумів/артефактів без збільшення.\n• <b>2x Upscale:</b> збільшення роздільності удвічі.\n• <b>Фото / Арт &amp; Аніме:</b> вибір моделі Real-ESRGAN." },
+            { BotLanguage.ENG, "🔍 <b>Image Upscale &amp; Restoration Mode (1x / 2x)</b>\n\nDedicated mode separate from stickers for restoring and upscaling photos and artwork. Output is sent uncompressed as a document (<code>.png</code> / <code>.webp</code>).\n\n• <b>Mode status:</b> {0}\n• <b>Engine:</b> <code>{1}</code>\n• <b>Max input side:</b> <code>{2}px</code>\n\n• <b>1x Restore:</b> denoise &amp; de-artifact without resizing.\n• <b>2x Upscale:</b> double resolution super-resolution.\n• <b>Photo / Art &amp; Anime:</b> Real-ESRGAN model preset." }
+        }},
+        { "UpscaleStatusOn", new() { { BotLanguage.UA, "🟢 УВІМКНЕНО (фото йдуть в Upscale)" }, { BotLanguage.ENG, "🟢 ON (images route to Upscale)" } } },
+        { "UpscaleStatusOff", new() { { BotLanguage.UA, "⚪ ВИМКНЕНО (режим стікерів)" }, { BotLanguage.ENG, "⚪ OFF (Sticker Mode active)" } } },
+        { "BtnUpsEnable", new() { { BotLanguage.UA, "🟢 Увімкнути Upscale" }, { BotLanguage.ENG, "🟢 Enable Upscale Mode" } } },
+        { "BtnUpsDisable", new() { { BotLanguage.UA, "🔴 Повернутися до Стікерів" }, { BotLanguage.ENG, "🔴 Switch to Sticker Mode" } } },
+        { "BtnUpsScale1x", new() { { BotLanguage.UA, "📐 1x Restore" }, { BotLanguage.ENG, "📐 1x Restore" } } },
+        { "BtnUpsScale2x", new() { { BotLanguage.UA, "📈 2x Upscale" }, { BotLanguage.ENG, "📈 2x Upscale" } } },
+        { "BtnUpsModelPhoto", new() { { BotLanguage.UA, "📷 Фото" }, { BotLanguage.ENG, "📷 Photo" } } },
+        { "BtnUpsModelAnime", new() { { BotLanguage.UA, "🎨 Арт / Аніме" }, { BotLanguage.ENG, "🎨 Art / Anime" } } },
+        { "BtnUpsDenoiseOff", new() { { BotLanguage.UA, "🔇 Вимк" }, { BotLanguage.ENG, "🔇 Off" } } },
+        { "BtnUpsDenoiseLow", new() { { BotLanguage.UA, "🔹 Low" }, { BotLanguage.ENG, "🔹 Low" } } },
+        { "BtnUpsDenoiseMed", new() { { BotLanguage.UA, "🔸 Med" }, { BotLanguage.ENG, "🔸 Med" } } },
+        { "BtnUpsDenoiseHigh", new() { { BotLanguage.UA, "🔺 High" }, { BotLanguage.ENG, "🔺 High" } } },
+        { "BtnUpsSharpenOff", new() { { BotLanguage.UA, "✨ Різкість: Вимк" }, { BotLanguage.ENG, "✨ Sharpen: Off" } } },
+        { "BtnUpsSharpenSubtle", new() { { BotLanguage.UA, "✨ Легка" }, { BotLanguage.ENG, "✨ Subtle" } } },
+        { "BtnUpsSharpenStrong", new() { { BotLanguage.UA, "✨ Сильна" }, { BotLanguage.ENG, "✨ Strong" } } },
+        { "BtnUpsFmtPng", new() { { BotLanguage.UA, "📄 PNG" }, { BotLanguage.ENG, "📄 PNG" } } },
+        { "BtnUpsFmtWebp", new() { { BotLanguage.UA, "🖼 WebP" }, { BotLanguage.ENG, "🖼 WebP" } } },
+        { "BtnUpsReset", new() { { BotLanguage.UA, "🔄 Скинути Upscale" }, { BotLanguage.ENG, "🔄 Reset Upscale" } } },
+        { "UpscaleResetAlert", new() { { BotLanguage.UA, "✅ Параметри Upscale скинуто!" }, { BotLanguage.ENG, "✅ Upscale settings reset!" } } },
+        { "UpscaleProcessing", new() { { BotLanguage.UA, "🔍 Покращення та масштабування зображення... Зачекайте." }, { BotLanguage.ENG, "🔍 Restoring and upscaling image... Please wait." } } },
+        { "UpscaleImagesOnlyWarning", new() { { BotLanguage.UA, "⚠️ Режим Upscale підтримує лише статичні зображення (PNG, JPG, WebP). Надішліть картинку або перемкніться назад у режим стікерів." }, { BotLanguage.ENG, "⚠️ Upscale Mode supports static images only (PNG, JPG, WebP). Send an image or switch back to Sticker Mode." } } },
+        { "BtnSwitchToStickers", new() { { BotLanguage.UA, "🎬 Перемкнути на Стікери" }, { BotLanguage.ENG, "🎬 Switch to Sticker Mode" } } },
+        { "UpscaleInputTooLarge", new() { { BotLanguage.UA, "⚠️ Зображення занадто велике ({0}×{1}). Максимальний розмір сторони для Upscale — {2}px." }, { BotLanguage.ENG, "⚠️ Image resolution is too large ({0}×{1}). Maximum input side for Upscale is {2}px." } } },
+        { "UpscaleReplyPrompt", new() { { BotLanguage.UA, "ℹ️ Надішліть команду <code>/upscale</code> у відповідь на фото чи картинку, або відкрийте меню <code>/upscale</code> для ввімкнення режиму." }, { BotLanguage.ENG, "ℹ️ Send <code>/upscale</code> as a reply to an image, or use <code>/upscale</code> to open the Upscale Mode menu." } } }
         }.ToFrozenDictionary(kvp => kvp.Key, kvp => kvp.Value.ToFrozenDictionary());
 
     public static string Get(string key, BotLanguage lang)

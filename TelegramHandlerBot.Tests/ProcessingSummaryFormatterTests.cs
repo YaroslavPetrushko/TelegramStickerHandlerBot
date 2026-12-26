@@ -172,4 +172,40 @@ public class ProcessingSummaryFormatterTests
         Assert.Contains("Time:", html);
         Assert.DoesNotContain("Compression:", html);
     }
+
+    [Fact]
+    public void FormatUpscaleHtml_ProducesValidHtmlWithAllFields()
+    {
+        var settings = new UserSettings
+        {
+            UpscaleScale = UpscaleFactor.Upscale2x,
+            UpscaleModel = UpscaleModelPreset.ArtAnime,
+            UpscaleDenoise = UpscaleDenoiseLevel.Medium,
+            UpscaleSharpen = UpscaleSharpenLevel.Strong
+        };
+
+        var html = ProcessingSummaryFormatter.FormatUpscaleHtml(new UpscaleSummaryInfo(
+            ".jpg",
+            "Real-ESRGAN (Vulkan)",
+            InputBytes: 120_000,
+            OutputBytes: 1_800_000,
+            InputWidth: 512,
+            InputHeight: 512,
+            OutputWidth: 1024,
+            OutputHeight: 1024,
+            OutputExtension: ".png",
+            Elapsed: TimeSpan.FromSeconds(4.2),
+            Settings: settings));
+
+        var ex = Record.Exception(() => XElement.Parse($"<root>{html}</root>"));
+        Assert.Null(ex);
+        Assert.Contains("Real-ESRGAN (Vulkan)", html);
+        Assert.Contains("512×512", html);
+        Assert.Contains("1024×1024", html);
+        Assert.Contains("2x", html);
+        Assert.Contains("Art &amp; Anime", html);
+        Assert.Contains("Medium", html);
+        Assert.Contains("Strong", html);
+        Assert.Contains("4.20s", html);
+    }
 }

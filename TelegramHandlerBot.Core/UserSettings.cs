@@ -85,6 +85,45 @@ public enum StaticWebpDelivery
     Both = 2
 }
 
+public enum BotWorkMode
+{
+    Sticker = 0,
+    Upscale = 1
+}
+
+public enum UpscaleFactor
+{
+    Restore1x = 1,
+    Upscale2x = 2
+}
+
+public enum UpscaleModelPreset
+{
+    Photo = 0,
+    ArtAnime = 1
+}
+
+public enum UpscaleDenoiseLevel
+{
+    Off = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3
+}
+
+public enum UpscaleSharpenLevel
+{
+    Off = 0,
+    Subtle = 1,
+    Strong = 2
+}
+
+public enum UpscaleOutputFormat
+{
+    Png = 0,
+    Webp = 1
+}
+
 public class UserSettings
 {
     public long UserId { get; set; }
@@ -102,6 +141,12 @@ public class UserSettings
     public VideoOutputFormat VideoFormat { get; set; } = VideoOutputFormat.WebmSticker;
     public AspectRatioPreset AspectRatio { get; set; } = AspectRatioPreset.Original;
     public VideoEffect Effect { get; set; } = VideoEffect.None;
+    public BotWorkMode WorkMode { get; set; } = BotWorkMode.Sticker;
+    public UpscaleFactor UpscaleScale { get; set; } = UpscaleFactor.Upscale2x;
+    public UpscaleModelPreset UpscaleModel { get; set; } = UpscaleModelPreset.Photo;
+    public UpscaleDenoiseLevel UpscaleDenoise { get; set; } = UpscaleDenoiseLevel.Off;
+    public UpscaleSharpenLevel UpscaleSharpen { get; set; } = UpscaleSharpenLevel.Off;
+    public UpscaleOutputFormat UpscaleFormat { get; set; } = UpscaleOutputFormat.Png;
     public bool IsWhitelisted { get; set; } = false;
 
     public UserSettings Clone() => (UserSettings)MemberwiseClone();

@@ -16,6 +16,19 @@ public sealed record ProcessingSummaryInfo(
     bool OutputStaticWebp,
     bool OutputGif);
 
+public sealed record UpscaleSummaryInfo(
+    string InputExtension,
+    string EngineName,
+    long InputBytes,
+    long OutputBytes,
+    int InputWidth,
+    int InputHeight,
+    int OutputWidth,
+    int OutputHeight,
+    string OutputExtension,
+    TimeSpan Elapsed,
+    UserSettings Settings);
+
 public static class ProcessingSummaryFormatter
 {
     public static bool ShouldSendSummary(bool? configOverride, bool isDebugBuild, bool isDevelopmentEnv)
@@ -91,6 +104,44 @@ public static class ProcessingSummaryFormatter
             $"<b>Output:</b> <code>{safeOut}</code> · {sizePart}{dimsPart}",
             line4,
             line5);
+    }
+
+    public static string FormatUpscaleHtml(UpscaleSummaryInfo info)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var s = info.Settings;
+
+        var inExt = (info.InputExtension ?? string.Empty).Trim().TrimStart('.').ToUpperInvariant();
+        if (string.IsNullOrEmpty(inExt))
+            inExt = "IMAGE";
+
+        var outExt = (info.OutputExtension ?? string.Empty).Trim().TrimStart('.').ToUpperInvariant();
+        if (string.IsNullOrEmpty(outExt))
+            outExt = "PNG";
+
+        var scale = s.UpscaleScale == UpscaleFactor.Restore1x ? "1x" : "2x";
+        var model = s.UpscaleModel == UpscaleModelPreset.ArtAnime ? "Art & Anime" : "Photo";
+        var denoise = s.UpscaleDenoise switch
+        {
+            UpscaleDenoiseLevel.Low => "Low",
+            UpscaleDenoiseLevel.Medium => "Medium",
+            UpscaleDenoiseLevel.High => "High",
+            _ => "Off"
+        };
+        var sharpen = s.UpscaleSharpen switch
+        {
+            UpscaleSharpenLevel.Subtle => "Subtle",
+            UpscaleSharpenLevel.Strong => "Strong",
+            _ => "Off"
+        };
+        var elapsedSec = string.Create(inv, $"{info.Elapsed.TotalSeconds:F2}s");
+
+        return string.Join('\n',
+            "🛠 <b>Dev Summary (Upscale)</b>",
+            $"<b>Engine:</b> <code>{StickerStatsFormatter.EscapeHtml(info.EngineName)}</code>",
+            $"<b>Input:</b> <code>{StickerStatsFormatter.EscapeHtml(inExt)}</code> ({FormatBytes(info.InputBytes)} · {info.InputWidth}×{info.InputHeight})",
+            $"<b>Output:</b> <code>{StickerStatsFormatter.EscapeHtml(outExt)}</code> ({FormatBytes(info.OutputBytes)} · {info.OutputWidth}×{info.OutputHeight})",
+            $"<b>Scale:</b> {scale} | <b>Model:</b> {StickerStatsFormatter.EscapeHtml(model)} | <b>Denoise:</b> {denoise} | <b>Sharpen:</b> {sharpen} | <b>Time:</b> {elapsedSec}");
     }
 
     private static string FormatAspectRatio(AspectRatioPreset preset) => preset switch

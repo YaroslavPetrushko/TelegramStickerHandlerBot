@@ -63,7 +63,13 @@ public class UserSettingsService
                     WebpDelivery INTEGER NOT NULL DEFAULT 0,
                     ChromaTolerance INTEGER NOT NULL DEFAULT 0,
                     VideoFormat INTEGER NOT NULL DEFAULT 0,
-                    AspectRatio INTEGER NOT NULL DEFAULT 0
+                    AspectRatio INTEGER NOT NULL DEFAULT 0,
+                    WorkMode INTEGER NOT NULL DEFAULT 0,
+                    UpscaleScale INTEGER NOT NULL DEFAULT 2,
+                    UpscaleModel INTEGER NOT NULL DEFAULT 0,
+                    UpscaleDenoise INTEGER NOT NULL DEFAULT 0,
+                    UpscaleSharpen INTEGER NOT NULL DEFAULT 0,
+                    UpscaleFormat INTEGER NOT NULL DEFAULT 0
                 );";
 
             using (var command = new SqliteCommand(createTableSql, connection))
@@ -214,6 +220,27 @@ public class UserSettingsService
             {
                 // Ignore
             }
+
+            foreach (var alterSql in new[]
+            {
+                "ALTER TABLE UserSettings ADD COLUMN WorkMode INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE UserSettings ADD COLUMN UpscaleScale INTEGER NOT NULL DEFAULT 2;",
+                "ALTER TABLE UserSettings ADD COLUMN UpscaleModel INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE UserSettings ADD COLUMN UpscaleDenoise INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE UserSettings ADD COLUMN UpscaleSharpen INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE UserSettings ADD COLUMN UpscaleFormat INTEGER NOT NULL DEFAULT 0;"
+            })
+            {
+                try
+                {
+                    using var alterCommand = new SqliteCommand(alterSql, connection);
+                    alterCommand.ExecuteNonQuery();
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
+                {
+                    // Ignore
+                }
+            }
             
             var createStatsTableSql = @"
                 CREATE TABLE IF NOT EXISTS GlobalStats (
@@ -328,9 +355,9 @@ public class UserSettingsService
 
                     var insertSql = @"
 
-                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio)
+                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio, WorkMode, UpscaleScale, UpscaleModel, UpscaleDenoise, UpscaleSharpen, UpscaleFormat)
 
-                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio);";
+                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio, $workMode, $upscaleScale, $upscaleModel, $upscaleDenoise, $upscaleSharpen, $upscaleFormat);";
 
 
                     using var command = new SqliteCommand(insertSql, connection, transaction);
@@ -351,6 +378,12 @@ public class UserSettingsService
                     var chromaToleranceParam = command.Parameters.Add("$chromaTolerance", SqliteType.Integer);
                     var videoFormatParam = command.Parameters.Add("$videoFormat", SqliteType.Integer);
                     var aspectRatioParam = command.Parameters.Add("$aspectRatio", SqliteType.Integer);
+                    var workModeParam = command.Parameters.Add("$workMode", SqliteType.Integer);
+                    var upscaleScaleParam = command.Parameters.Add("$upscaleScale", SqliteType.Integer);
+                    var upscaleModelParam = command.Parameters.Add("$upscaleModel", SqliteType.Integer);
+                    var upscaleDenoiseParam = command.Parameters.Add("$upscaleDenoise", SqliteType.Integer);
+                    var upscaleSharpenParam = command.Parameters.Add("$upscaleSharpen", SqliteType.Integer);
+                    var upscaleFormatParam = command.Parameters.Add("$upscaleFormat", SqliteType.Integer);
 
 
                     var migratedCount = 0;
@@ -376,6 +409,12 @@ public class UserSettingsService
                             chromaToleranceParam.Value = (int)settings.ChromaTolerance;
                             videoFormatParam.Value = (int)settings.VideoFormat;
                             aspectRatioParam.Value = (int)settings.AspectRatio;
+                            workModeParam.Value = (int)settings.WorkMode;
+                            upscaleScaleParam.Value = (int)settings.UpscaleScale;
+                            upscaleModelParam.Value = (int)settings.UpscaleModel;
+                            upscaleDenoiseParam.Value = (int)settings.UpscaleDenoise;
+                            upscaleSharpenParam.Value = (int)settings.UpscaleSharpen;
+                            upscaleFormatParam.Value = (int)settings.UpscaleFormat;
 
 
                             command.ExecuteNonQuery();
@@ -475,8 +514,31 @@ public class UserSettingsService
             userSettings.VideoFormat = VideoOutputFormat.WebmSticker;
             userSettings.AspectRatio = AspectRatioPreset.Original;
             userSettings.Effect = VideoEffect.None;
+            userSettings.WorkMode = BotWorkMode.Sticker;
+            userSettings.UpscaleScale = UpscaleFactor.Upscale2x;
+            userSettings.UpscaleModel = UpscaleModelPreset.Photo;
+            userSettings.UpscaleDenoise = UpscaleDenoiseLevel.Off;
+            userSettings.UpscaleSharpen = UpscaleSharpenLevel.Off;
+            userSettings.UpscaleFormat = UpscaleOutputFormat.Png;
             userSettings.Language = preserveLanguage ? preservedLang : BotLanguage.UA;
             userSettings.IsWhitelisted = isWhitelisted;
+
+            SaveSettingsToDb(userSettings);
+        }
+    }
+
+    public void ResetUpscaleSettings(long userId)
+    {
+        if (userId <= 0) return;
+
+        lock (_settingsLock)
+        {
+            var userSettings = GetOrCreateSettingsInternal(userId);
+            userSettings.UpscaleScale = UpscaleFactor.Upscale2x;
+            userSettings.UpscaleModel = UpscaleModelPreset.Photo;
+            userSettings.UpscaleDenoise = UpscaleDenoiseLevel.Off;
+            userSettings.UpscaleSharpen = UpscaleSharpenLevel.Off;
+            userSettings.UpscaleFormat = UpscaleOutputFormat.Png;
 
             SaveSettingsToDb(userSettings);
         }
@@ -491,7 +553,7 @@ public class UserSettingsService
 
             var querySql = @"
 
-                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio
+                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio, WorkMode, UpscaleScale, UpscaleModel, UpscaleDenoise, UpscaleSharpen, UpscaleFormat
 
                 FROM UserSettings
                 WHERE UserId = $userId;";
@@ -537,7 +599,25 @@ public class UserSettingsService
                         : VideoOutputFormat.WebmSticker,
                     AspectRatio = reader.FieldCount > 14 && !reader.IsDBNull(14) && Enum.IsDefined(typeof(AspectRatioPreset), reader.GetInt32(14))
                         ? (AspectRatioPreset)reader.GetInt32(14)
-                        : AspectRatioPreset.Original
+                        : AspectRatioPreset.Original,
+                    WorkMode = reader.FieldCount > 15 && !reader.IsDBNull(15) && Enum.IsDefined(typeof(BotWorkMode), reader.GetInt32(15))
+                        ? (BotWorkMode)reader.GetInt32(15)
+                        : BotWorkMode.Sticker,
+                    UpscaleScale = reader.FieldCount > 16 && !reader.IsDBNull(16) && Enum.IsDefined(typeof(UpscaleFactor), reader.GetInt32(16))
+                        ? (UpscaleFactor)reader.GetInt32(16)
+                        : UpscaleFactor.Upscale2x,
+                    UpscaleModel = reader.FieldCount > 17 && !reader.IsDBNull(17) && Enum.IsDefined(typeof(UpscaleModelPreset), reader.GetInt32(17))
+                        ? (UpscaleModelPreset)reader.GetInt32(17)
+                        : UpscaleModelPreset.Photo,
+                    UpscaleDenoise = reader.FieldCount > 18 && !reader.IsDBNull(18) && Enum.IsDefined(typeof(UpscaleDenoiseLevel), reader.GetInt32(18))
+                        ? (UpscaleDenoiseLevel)reader.GetInt32(18)
+                        : UpscaleDenoiseLevel.Off,
+                    UpscaleSharpen = reader.FieldCount > 19 && !reader.IsDBNull(19) && Enum.IsDefined(typeof(UpscaleSharpenLevel), reader.GetInt32(19))
+                        ? (UpscaleSharpenLevel)reader.GetInt32(19)
+                        : UpscaleSharpenLevel.Off,
+                    UpscaleFormat = reader.FieldCount > 20 && !reader.IsDBNull(20) && Enum.IsDefined(typeof(UpscaleOutputFormat), reader.GetInt32(20))
+                        ? (UpscaleOutputFormat)reader.GetInt32(20)
+                        : UpscaleOutputFormat.Png
                 };
         }
 
@@ -557,8 +637,8 @@ public class UserSettingsService
             connection.Open();
 
             var insertSql = @"
-                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio)
-                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio);";
+                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio, WorkMode, UpscaleScale, UpscaleModel, UpscaleDenoise, UpscaleSharpen, UpscaleFormat)
+                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio, $workMode, $upscaleScale, $upscaleModel, $upscaleDenoise, $upscaleSharpen, $upscaleFormat);";
 
 
             using var command = new SqliteCommand(insertSql, connection);
@@ -578,6 +658,12 @@ public class UserSettingsService
             command.Parameters.AddWithValue("$chromaTolerance", (int)settings.ChromaTolerance);
             command.Parameters.AddWithValue("$videoFormat", (int)settings.VideoFormat);
             command.Parameters.AddWithValue("$aspectRatio", (int)settings.AspectRatio);
+            command.Parameters.AddWithValue("$workMode", (int)settings.WorkMode);
+            command.Parameters.AddWithValue("$upscaleScale", (int)settings.UpscaleScale);
+            command.Parameters.AddWithValue("$upscaleModel", (int)settings.UpscaleModel);
+            command.Parameters.AddWithValue("$upscaleDenoise", (int)settings.UpscaleDenoise);
+            command.Parameters.AddWithValue("$upscaleSharpen", (int)settings.UpscaleSharpen);
+            command.Parameters.AddWithValue("$upscaleFormat", (int)settings.UpscaleFormat);
 
             command.ExecuteNonQuery();
             _logger.LogDebug("Saved user settings for UserId {UserId} to SQLite.", settings.UserId);
@@ -623,6 +709,7 @@ public class UserSettingsService
             { "MediaReceived", 0 },
             { "StickersCreated", 0 },
             { "StickersReformatted", 0 },
+            { "ImagesUpscaled", 0 },
             { "ProcessedBytes", 0 }
         };
 
