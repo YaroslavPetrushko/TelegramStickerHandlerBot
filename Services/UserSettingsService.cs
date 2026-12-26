@@ -52,7 +52,10 @@ public class UserSettingsService
                     CompressionMode INTEGER NOT NULL DEFAULT 0,
                     VideoSpeed INTEGER NOT NULL DEFAULT 1,
                     Effect INTEGER NOT NULL DEFAULT 0,
-                    StaticImageAsWebp INTEGER NOT NULL DEFAULT 0
+                    StaticImageAsWebp INTEGER NOT NULL DEFAULT 0,
+                    StaticWebpAutoTrim INTEGER NOT NULL DEFAULT 0,
+                    StaticWebpSquare1x1 INTEGER NOT NULL DEFAULT 0,
+                    WebpDelivery INTEGER NOT NULL DEFAULT 0
                 );";
 
             using (var command = new SqliteCommand(createTableSql, connection))
@@ -130,6 +133,45 @@ public class UserSettingsService
             {
                 using var alterCommand =
                     new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN StaticImageAsWebp INTEGER NOT NULL DEFAULT 0;",
+                        connection);
+
+                alterCommand.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
+            {
+                // Ignore
+            }
+
+            try
+            {
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN StaticWebpAutoTrim INTEGER NOT NULL DEFAULT 0;",
+                        connection);
+
+                alterCommand.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
+            {
+                // Ignore
+            }
+
+            try
+            {
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN StaticWebpSquare1x1 INTEGER NOT NULL DEFAULT 0;",
+                        connection);
+
+                alterCommand.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
+            {
+                // Ignore
+            }
+
+            try
+            {
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN WebpDelivery INTEGER NOT NULL DEFAULT 0;",
                         connection);
 
                 alterCommand.ExecuteNonQuery();
@@ -252,9 +294,9 @@ public class UserSettingsService
 
                     var insertSql = @"
 
-                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp)
+                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery)
 
-                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect, $staticImageAsWebp);";
+                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $staticWebpSquare1x1, $webpDelivery);";
 
 
                     using var command = new SqliteCommand(insertSql, connection, transaction);
@@ -270,6 +312,9 @@ public class UserSettingsService
                     var speedParam = command.Parameters.Add("$videoSpeed", SqliteType.Integer);
                     var effectParam = command.Parameters.Add("$effect", SqliteType.Integer);
                     var staticWebpParam = command.Parameters.Add("$staticImageAsWebp", SqliteType.Integer);
+                    var staticWebpAutoTrimParam = command.Parameters.Add("$staticWebpAutoTrim", SqliteType.Integer);
+                    var staticWebpSquareParam = command.Parameters.Add("$staticWebpSquare1x1", SqliteType.Integer);
+                    var webpDeliveryParam = command.Parameters.Add("$webpDelivery", SqliteType.Integer);
 
 
                     var migratedCount = 0;
@@ -290,6 +335,9 @@ public class UserSettingsService
                             speedParam.Value = (int)settings.Speed;
                             effectParam.Value = (int)settings.Effect;
                             staticWebpParam.Value = settings.StaticImageAsWebp ? 1 : 0;
+                            staticWebpAutoTrimParam.Value = settings.StaticWebpAutoTrim ? 1 : 0;
+                            staticWebpSquareParam.Value = settings.StaticWebpSquare1x1 ? 1 : 0;
+                            webpDeliveryParam.Value = (int)settings.WebpDelivery;
 
 
                             command.ExecuteNonQuery();
@@ -382,6 +430,9 @@ public class UserSettingsService
             userSettings.Corners = CornerRadius.None;
             userSettings.ReformatStickers = true;
             userSettings.StaticImageAsWebp = false;
+            userSettings.StaticWebpAutoTrim = false;
+            userSettings.StaticWebpSquare1x1 = false;
+            userSettings.WebpDelivery = StaticWebpDelivery.Sticker;
             userSettings.RemoveGifBackground = GifBackground.None;
             userSettings.Effect = VideoEffect.None;
             userSettings.Language = preserveLanguage ? preservedLang : BotLanguage.UA;
@@ -400,7 +451,7 @@ public class UserSettingsService
 
             var querySql = @"
 
-                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp
+                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery
 
                 FROM UserSettings
                 WHERE UserId = $userId;";
@@ -433,7 +484,12 @@ public class UserSettingsService
                         ? (VideoEffect)reader.GetInt32(8)
                         : VideoEffect.None,
 
-                    StaticImageAsWebp = reader.FieldCount > 9 && !reader.IsDBNull(9) && reader.GetInt32(9) != 0
+                    StaticImageAsWebp = reader.FieldCount > 9 && !reader.IsDBNull(9) && reader.GetInt32(9) != 0,
+                    StaticWebpAutoTrim = reader.FieldCount > 10 && !reader.IsDBNull(10) && reader.GetInt32(10) != 0,
+                    StaticWebpSquare1x1 = reader.FieldCount > 11 && !reader.IsDBNull(11) && reader.GetInt32(11) != 0,
+                    WebpDelivery = reader.FieldCount > 12 && !reader.IsDBNull(12) && Enum.IsDefined(typeof(StaticWebpDelivery), reader.GetInt32(12))
+                        ? (StaticWebpDelivery)reader.GetInt32(12)
+                        : StaticWebpDelivery.Sticker
                 };
         }
 
@@ -453,8 +509,8 @@ public class UserSettingsService
             connection.Open();
 
             var insertSql = @"
-                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp)
-                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp);";
+                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery)
+                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $staticWebpSquare1x1, $webpDelivery);";
 
 
             using var command = new SqliteCommand(insertSql, connection);
@@ -469,6 +525,9 @@ public class UserSettingsService
             command.Parameters.AddWithValue("$videoSpeed", (int)settings.Speed);
             command.Parameters.AddWithValue("$effect", (int)settings.Effect);
             command.Parameters.AddWithValue("$staticImageAsWebp", settings.StaticImageAsWebp ? 1 : 0);
+            command.Parameters.AddWithValue("$staticWebpAutoTrim", settings.StaticWebpAutoTrim ? 1 : 0);
+            command.Parameters.AddWithValue("$staticWebpSquare1x1", settings.StaticWebpSquare1x1 ? 1 : 0);
+            command.Parameters.AddWithValue("$webpDelivery", (int)settings.WebpDelivery);
 
             command.ExecuteNonQuery();
             _logger.LogDebug("Saved user settings for UserId {UserId} to SQLite.", settings.UserId);

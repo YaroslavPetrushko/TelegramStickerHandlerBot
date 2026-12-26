@@ -7,9 +7,9 @@ This roadmap outlines planned features, technical improvements, and architectura
 ## 🎯 Near-Term (Next Up)
 
 ### Static `.webp` Image Polish
-- [ ] **Premultiplied alpha scaling (`premultiply` / `unpremultiply`)**: Prevent bright/white contour halos when downscaling straight-alpha PNGs whose transparent pixels contain white RGB values (`(255, 255, 255, 0)`).
-- [ ] **Auto-trim transparent margins & optional 1:1 framing**: Optional setting (or toggle under Static Image Format) to trim excess empty transparent borders and center characters into a uniform `512×512` square canvas so stickers from mixed-aspect packs render at consistent visual size.
-- [ ] **Send `.webp` as Document option**: Optional toggle to return the `.webp` file as a document (for direct upload to `@Stickers` or archiving) in addition to or instead of a sticker message.
+- [x] **Premultiplied alpha scaling (`premultiply` / `unpremultiply`)**: Prevent bright/white contour halos when downscaling straight-alpha PNGs whose transparent pixels contain white RGB values (`(255, 255, 255, 0)`).
+- [x] **Auto-trim transparent margins & optional 1:1 framing**: Optional setting (or toggle under Static Image Format) to trim excess empty transparent borders and center characters into a uniform `512×512` square canvas so stickers from mixed-aspect packs render at consistent visual size.
+- [x] **Send as PNG Document option**: Optional toggle (`Sticker` / `PNG File` / `Both`) to return a lossless RGBA `.png` document (since Telegram auto-converts `.webp` documents into stickers) in addition to or instead of the `.webp` sticker message.
 
 ### Code Quality & Automated Testing
 - [ ] **Extract `TelegramHandlerBot.Core` class library**: Separate `FFmpegService`, `StickerStatsParser`, `StickerStatsFormatter`, and domain models from the Telegram host layer.
@@ -33,6 +33,18 @@ This roadmap outlines planned features, technical improvements, and architectura
 - [ ] **Custom chroma key tolerance & color presets**: Allow tuning similarity/blend or picking green/blue screen in addition to black/white.
 - [ ] **Animated `.webp` & `.gif` output**: Optional export of short video clips as animated `.webp` or Telegram-ready GIFs.
 - [ ] **Sticker pack creation / direct upload helper**: Explore Bot API `createNewStickerSet` / `addStickerToSet` to let users build packs directly inside the bot without switching to `@Stickers`.
+
+### 🔍 Image Upscale & Restoration Mode (Separate Mode)
+- [ ] **Dedicated `/upscale` mode & settings submenu** (isolated from Sticker Mode):
+  - Scale options: `1x` (restore / denoise / de-JPEG without resizing) and `2x` (super-resolution).
+  - Configurable effects: `Denoise` (`Off` / `Low` / `Medium` / `High`), `Sharpen` (`Off` / `Subtle` / `Strong`), and model preset (`Photo` vs `Art / Anime`).
+  - **Open-source engine candidates**:
+    - Standalone CLI binaries (`realesrgan-ncnn-vulkan` / `waifu2x-ncnn-vulkan`) for portable Vulkan GPU inference without CUDA dependencies (invoked via `ProcessStartInfo.ArgumentList`, matching the existing `FFmpegService` pattern).
+    - Or `Microsoft.ML.OnnxRuntime` (DirectML/CPU) combined with bundled FFmpeg post-processing filters (`nlmeans` / `nlmeans_vulkan`, `hqdn3d`, `cas` Contrast Adaptive Sharpen, `unsharp`).
+  - **Resource & Telegram guardrails**:
+    - Dedicated `SemaphoreSlim` (`MaxConcurrentUpscales = 1`) separate from `_ffmpegSemaphore`.
+    - Max input resolution cap (e.g. `2048×2048`) and tiled inference (`-t 256`/`512`) to prevent VRAM/RAM exhaustion on the host.
+    - Output sent as uncompressed document (`SendDocument`, PNG/WebP) so Telegram does not JPEG-recompress upscaled results.
 
 ---
 

@@ -127,11 +127,20 @@ public static class Localization
 
         // Submenu: Static Image Format
         { "SubStaticFormatTitle", new() {
-            { BotLanguage.UA, "🖼 *Формат для статичних зображень (PNG / JPG / WebP)*\n\nОберіть, у який формат бот конвертуватиме фото та статичні картинки:\n\n• *WebM (відео):* 3-секундний відеостікер (`.webm`, до 256 КБ).\n• *WebP (статичний):* статичний стікер (`.webp`, 512px, до 512 КБ) зі збереженням прозорості, заокругленням кутів та видаленням фону." },
-            { BotLanguage.ENG, "🖼 *Static Image Format (PNG / JPG / WebP)*\n\nChoose the output format for photos and static images:\n\n• *WebM (video):* 3-second video sticker (`.webm`, up to 256 KB).\n• *WebP (static):* static sticker (`.webp`, 512px, up to 512 KB) preserving transparency, corner rounding, and background removal." }
+            { BotLanguage.UA, "🖼 *Формат для статичних зображень (PNG / JPG / WebP)*\n\nОберіть формат та параметри обробки для фото і картинок:\n\n• *WebM (відео):* 3-секундний відеостікер (`.webm`, до 256 КБ).\n• *WebP (статичний):* статичний стікер (`.webp`, 512px, до 512 КБ) зі збереженням прозорості, анти-ореолом, заокругленням та хромакеєм.\n• *Автообрізка полів:* видаляє зайві прозорі краї.\n• *Квадрат 1:1 (512×512):* центрує результат на прозорому квадратному полотні.\n• *Надсилання:* стікером (`.webp`), файлом (`.png` з прозорістю) або обома." },
+            { BotLanguage.ENG, "🖼 *Static Image Format (PNG / JPG / WebP)*\n\nChoose output format and polish options for photos and static images:\n\n• *WebM (video):* 3-second video sticker (`.webm`, up to 256 KB).\n• *WebP (static):* static sticker (`.webp`, 512px, up to 512 KB) with transparency, anti-halo scaling, corner rounding, and chroma key.\n• *Auto-trim margins:* crops excess empty transparent borders.\n• *Square 1:1 (512×512):* centers output on a transparent square canvas.\n• *Delivery:* as Sticker (`.webp`), transparent PNG file, or Both." }
         }},
         { "BtnStaticWebM", new() { { BotLanguage.UA, "🎬 WebM (відео)" }, { BotLanguage.ENG, "🎬 WebM (video)" } } },
         { "BtnStaticWebP", new() { { BotLanguage.UA, "🖼 WebP (статичний)" }, { BotLanguage.ENG, "🖼 WebP (static)" } } },
+        { "BtnStaticAutoTrimOn", new() { { BotLanguage.UA, "✂️ Автообрізка полів: Увімк ✅" }, { BotLanguage.ENG, "✂️ Auto-trim margins: ON ✅" } } },
+        { "BtnStaticAutoTrimOff", new() { { BotLanguage.UA, "✂️ Автообрізка полів: Вимк" }, { BotLanguage.ENG, "✂️ Auto-trim margins: OFF" } } },
+        { "BtnStaticSquareOn", new() { { BotLanguage.UA, "⬛ Квадрат 1:1 (512×512): Увімк ✅" }, { BotLanguage.ENG, "⬛ Square 1:1 (512×512): ON ✅" } } },
+        { "BtnStaticSquareOff", new() { { BotLanguage.UA, "⬛ Квадрат 1:1 (512×512): Вимк" }, { BotLanguage.ENG, "⬛ Square 1:1 (512×512): OFF" } } },
+        { "BtnWebpDelSticker", new() { { BotLanguage.UA, "🩹 Стікер" }, { BotLanguage.ENG, "🩹 Sticker" } } },
+        { "BtnWebpDelDoc", new() { { BotLanguage.UA, "📄 PNG файл" }, { BotLanguage.ENG, "📄 PNG File" } } },
+        { "BtnWebpDelBoth", new() { { BotLanguage.UA, "📦 Обидва" }, { BotLanguage.ENG, "📦 Both" } } },
+        { "StaticTagDoc", new() { { BotLanguage.UA, "PNG" }, { BotLanguage.ENG, "PNG" } } },
+        { "StaticTagBoth", new() { { BotLanguage.UA, "Стікер+PNG" }, { BotLanguage.ENG, "Sticker+PNG" } } },
 
         // Submenu: Language
         { "SubLangTitle", new() {

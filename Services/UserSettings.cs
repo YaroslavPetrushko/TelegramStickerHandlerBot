@@ -51,6 +51,13 @@ public enum VideoEffect
     FreezeFrame = 4
 }
 
+public enum StaticWebpDelivery
+{
+    Sticker = 0,
+    Document = 1,
+    Both = 2
+}
+
 public class UserSettings
 {
     public long UserId { get; set; }
@@ -61,6 +68,9 @@ public class UserSettings
     public BotLanguage Language { get; set; } = BotLanguage.UA;
     public bool ReformatStickers { get; set; } = true;
     public bool StaticImageAsWebp { get; set; } = false;
+    public bool StaticWebpAutoTrim { get; set; } = false;
+    public bool StaticWebpSquare1x1 { get; set; } = false;
+    public StaticWebpDelivery WebpDelivery { get; set; } = StaticWebpDelivery.Sticker;
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
     public VideoEffect Effect { get; set; } = VideoEffect.None;
     public bool IsWhitelisted { get; set; } = false;

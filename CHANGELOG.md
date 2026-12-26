@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Static `.webp` Image Polish**:
+  - Added premultiplied alpha scaling (`premultiply=inplace=1` / `unpremultiply=inplace=1`) in `FFmpegService.ConvertToStaticWebpStickerAsync` to eliminate white/bright contour halos on straight-alpha PNGs during Lanczos downscaling.
+  - Added `StaticWebpAutoTrim` setting and two-stage alpha bounding-box detection (`alphaextract,bbox=min_val=4` + `crop`) to automatically trim excess empty transparent margins.
+  - Added `StaticWebpSquare1x1` setting (`pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`) to center static WebP stickers on a uniform `512×512` transparent square canvas (scaling tight-cropped content to `500px` when both Auto-trim and 1:1 are enabled).
+  - Added `WebpDelivery` (`Sticker` / `Document` / `Both`) setting: delivers static `.webp` stickers (`sticker.webp`), lossless RGBA `.png` documents (`sticker.png`, avoiding Telegram's automatic `.webp`-document-to-sticker promotion), or both (reusing the filtered PNG for single-pass filter execution).
+  - Added SQLite columns and `ALTER TABLE` migrations for `StaticWebpAutoTrim`, `StaticWebpSquare1x1`, and `WebpDelivery`, plus localized UA/ENG toggles inside `/settings` → **Image Format (WebM/WebP)**.
+
 ---
 
 ## [0.5.0] - 2026-12-11

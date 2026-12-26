@@ -778,11 +778,106 @@ public class FFmpegService
 
     #endregion
 
-    public async Task ConvertToStaticWebpStickerAsync(
+    private static readonly System.Text.RegularExpressions.Regex BboxCropRegex = new(
+        @"crop=(?<w>\d+):(?<h>\d+):(?<x>\d+):(?<y>\d+)",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private async Task<string?> DetectAlphaBoundingBoxAsync(
         string inputPath,
-        string outputPath,
+        GifBackground removeGifBg,
+        CancellationToken cancellationToken)
+    {
+        var probeFilters = new List<string> { "format=rgba" };
+
+        if (removeGifBg == GifBackground.Black)
+        {
+            probeFilters.Add("colorkey=black:0.05:0.05");
+        }
+        else if (removeGifBg == GifBackground.White)
+        {
+            probeFilters.Add("colorkey=white:0.05:0.05");
+        }
+
+        // Ignore invisible ~1% alpha dust while keeping anti-aliased edges
+        probeFilters.Add("alphaextract");
+        probeFilters.Add("bbox=min_val=4");
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        foreach (var arg in new[]
+        {
+            "-hide_banner",
+            "-i", inputPath,
+            "-vf", string.Join(",", probeFilters),
+            "-frames:v", "1",
+            "-f", "null",
+            "-"
+        })
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        try
+        {
+            using var process = new Process { StartInfo = startInfo };
+            var errorBuilder = new System.Text.StringBuilder();
+            process.ErrorDataReceived += (sender, e) =>
+            {
+                if (e.Data != null)
+                {
+                    errorBuilder.AppendLine(e.Data);
+                }
+            };
+
+            if (!process.Start())
+            {
+                return null;
+            }
+
+            process.BeginErrorReadLine();
+            await WaitForProcessWithCancellationAsync(process, cancellationToken, TimeSpan.FromSeconds(Math.Min(15, _processTimeoutSeconds)));
+            // Flush async ErrorDataReceived events before inspecting stderr
+            process.WaitForExit();
+
+            var match = BboxCropRegex.Match(errorBuilder.ToString());
+            if (match.Success &&
+                int.TryParse(match.Groups["w"].Value, out int w) &&
+                int.TryParse(match.Groups["h"].Value, out int h) &&
+                int.TryParse(match.Groups["x"].Value, out int x) &&
+                int.TryParse(match.Groups["y"].Value, out int y) &&
+                w > 0 && h > 0)
+            {
+                _logger.LogInformation("Detected alpha bounding box for {InputPath}: crop={W}:{H}:{X}:{Y}", inputPath, w, h, x, y);
+                return $"crop={w}:{h}:{x}:{y}";
+            }
+
+            _logger.LogInformation("No non-transparent bounding box detected for {InputPath}; skipping auto-trim.", inputPath);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to detect alpha bounding box for {InputPath}; proceeding without auto-trim.", inputPath);
+        }
+
+        return null;
+    }
+
+    private async Task<string> BuildStaticImageFilterGraphAsync(
+        string inputPath,
         CornerRadius corners,
         GifBackground removeGifBg,
+        bool autoTrim,
+        bool square1x1,
         CancellationToken cancellationToken)
     {
         var filters = new List<string> { "format=rgba" };
@@ -796,9 +891,27 @@ public class FFmpegService
             filters.Add("colorkey=white:0.05:0.05");
         }
 
-        // Telegram static WebP stickers: one side must be exactly 512px, the other <= 512px
-        filters.Add("scale='if(gte(iw,ih),512,-1)':'if(gte(iw,ih),-1,512)':flags=lanczos");
+        string? cropFilter = null;
+        if (autoTrim)
+        {
+            cropFilter = await DetectAlphaBoundingBoxAsync(inputPath, removeGifBg, cancellationToken);
+            if (!string.IsNullOrEmpty(cropFilter))
+            {
+                filters.Add(cropFilter);
+            }
+        }
 
+        // Premultiply RGB by alpha before Lanczos downscaling to prevent white/bright halos on straight-alpha PNGs
+        filters.Add("premultiply=inplace=1");
+
+        // When both auto-trim and 1:1 square framing are enabled, leave a 6px breathing margin inside 512x512;
+        // otherwise keep the longest side exactly 512px to satisfy Telegram's static sticker constraint.
+        int targetSide = (autoTrim && square1x1 && !string.IsNullOrEmpty(cropFilter)) ? 500 : 512;
+        filters.Add($"scale='if(gte(iw,ih),{targetSide},-1)':'if(gte(iw,ih),-1,{targetSide})':flags=lanczos");
+
+        filters.Add("unpremultiply=inplace=1");
+
+        // Apply corner rounding BEFORE square padding so non-square image corners are rounded properly
         if (corners == CornerRadius.Circle)
         {
             filters.Add("geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
@@ -809,16 +922,33 @@ public class FFmpegService
             filters.Add($"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
         }
 
-        string filterGraph = string.Join(",", filters);
+        if (square1x1)
+        {
+            filters.Add("pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000");
+        }
+
+        return string.Join(",", filters);
+    }
+
+    private async Task EncodeWebpWithinLimitAsync(
+        string inputPath,
+        string outputPath,
+        string? filterGraph,
+        CancellationToken cancellationToken)
+    {
         int[] qualitySteps = [90, 80, 65, 50, 35];
 
         foreach (int quality in qualitySteps)
         {
-            var args = new[]
+            var args = new List<string> { "-y", "-i", inputPath };
+            if (!string.IsNullOrEmpty(filterGraph))
             {
-                "-y",
-                "-i", inputPath,
-                "-vf", filterGraph,
+                args.Add("-vf");
+                args.Add(filterGraph);
+            }
+
+            args.AddRange(new[]
+            {
                 "-c:v", "libwebp",
                 "-lossless", "0",
                 "-quality", quality.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -826,7 +956,7 @@ public class FFmpegService
                 "-pix_fmt", "bgra",
                 "-frames:v", "1",
                 outputPath
-            };
+            });
 
             _logger.LogInformation("Converting static image {InputPath} to WebP sticker (quality={Quality}).", inputPath, quality);
             await RunFFmpegArgumentsAsync(args, cancellationToken);
@@ -853,6 +983,75 @@ public class FFmpegService
             throw new InvalidOperationException(
                 $"Static WebP sticker exceeded Telegram's 512 KB limit ({finalSize / 1024.0:F1} KB) even at lowest quality.");
         }
+    }
+
+    public async Task ConvertToStaticWebpStickerAsync(
+        string inputPath,
+        string outputPath,
+        CornerRadius corners,
+        GifBackground removeGifBg,
+        bool autoTrim,
+        bool square1x1,
+        CancellationToken cancellationToken)
+    {
+        string filterGraph = await BuildStaticImageFilterGraphAsync(
+            inputPath,
+            corners,
+            removeGifBg,
+            autoTrim,
+            square1x1,
+            cancellationToken);
+
+        await EncodeWebpWithinLimitAsync(inputPath, outputPath, filterGraph, cancellationToken);
+    }
+
+    public async Task ConvertToStaticPngFileAsync(
+        string inputPath,
+        string outputPath,
+        CornerRadius corners,
+        GifBackground removeGifBg,
+        bool autoTrim,
+        bool square1x1,
+        CancellationToken cancellationToken)
+    {
+        string filterGraph = await BuildStaticImageFilterGraphAsync(
+            inputPath,
+            corners,
+            removeGifBg,
+            autoTrim,
+            square1x1,
+            cancellationToken);
+
+        var args = new[]
+        {
+            "-y",
+            "-i", inputPath,
+            "-vf", filterGraph,
+            "-c:v", "png",
+            "-compression_level", "9",
+            "-pix_fmt", "rgba",
+            "-frames:v", "1",
+            outputPath
+        };
+
+        _logger.LogInformation("Converting static image {InputPath} to lossless RGBA PNG file.", inputPath);
+        await RunFFmpegArgumentsAsync(args, cancellationToken);
+
+        if (!File.Exists(outputPath))
+        {
+            throw new Exception("FFmpeg failed to produce a static PNG output file.");
+        }
+
+        long size = new FileInfo(outputPath).Length;
+        _logger.LogInformation("Static PNG file created: {SizeKB:F2} KB.", size / 1024.0);
+    }
+
+    public Task EncodeStaticWebpFromPngAsync(
+        string filteredPngPath,
+        string outputPath,
+        CancellationToken cancellationToken)
+    {
+        return EncodeWebpWithinLimitAsync(filteredPngPath, outputPath, filterGraph: null, cancellationToken);
     }
 
     public async Task ConvertToPngAsync(string inputPath, string outputPath, CancellationToken cancellationToken)
