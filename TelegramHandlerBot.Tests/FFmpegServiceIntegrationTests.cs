@@ -158,8 +158,9 @@ public sealed class FFmpegServiceIntegrationTests : IDisposable
             CornerRadius.None,
             GifBackground.None,
             autoTrim: true,
-            square1x1: true,
-            CancellationToken.None);
+            CancellationToken.None,
+            ChromaKeyTolerance.Low,
+            AspectRatioPreset.Square1x1);
 
         Assert.True(File.Exists(outputWebp));
         Assert.True(new FileInfo(outputWebp).Length <= 512 * 1024);
@@ -182,7 +183,6 @@ public sealed class FFmpegServiceIntegrationTests : IDisposable
             CornerRadius.None,
             GifBackground.None,
             autoTrim: true,
-            square1x1: false,
             CancellationToken.None);
 
         Assert.True(File.Exists(outputPng));
@@ -440,7 +440,7 @@ public sealed class FFmpegServiceIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task ConvertToStaticPngFileAsync_AspectRatioLandscape16x9_CenterCropsAndSkipsSquarePadding()
+    public async Task ConvertToStaticPngFileAsync_AspectRatioLandscape16x9_CenterCropsWithoutAlphaPadding()
     {
         var inputPng = Path.Combine(_tempDir, "ar_sq_src.png");
         var outputPng = Path.Combine(_tempDir, "ar_16x9.png");
@@ -458,7 +458,6 @@ public sealed class FFmpegServiceIntegrationTests : IDisposable
             CornerRadius.None,
             GifBackground.None,
             autoTrim: false,
-            square1x1: true,
             CancellationToken.None,
             ChromaKeyTolerance.Low,
             AspectRatioPreset.Landscape16x9);

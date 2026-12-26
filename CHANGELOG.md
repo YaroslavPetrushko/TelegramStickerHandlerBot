@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - **Aspect Ratio Center-Crop Presets**:
   - Added `AspectRatioPreset` (`Original`, `1:1`, desktop `16:9` / `4:3` / `3:2`, mobile `9:16` / `3:4` / `4:5`) in `/settings` → **Aspect Ratio (Crop)**, persisted in SQLite (`AspectRatio` column + `ALTER TABLE` migration).
-  - Center-crops incoming photos, videos, and GIFs with even dimensions (`trunc(.../2)*2`) and zero transparent padding (opaque videos remain `yuv420p`; explicit aspect presets override `StaticWebpSquare1x1` padding on static images while `Original` preserves existing behavior).
+  - Center-crops incoming photos, videos, and GIFs with even dimensions (`round(.../2)*2`) and zero transparent padding (opaque videos remain `yuv420p`).
 - **Media Processing Enhancements**:
   - **Custom Chroma Key Presets & Tolerance**: Added `Green` (`0x00FF00`) and `Blue` (`0x0000FF`) presets alongside `Black`/`White`, plus `ChromaKeyTolerance` (`Low: 0.05/0.05`, `Medium: 0.15/0.08`, `High: 0.28/0.12`) shared across video, GIF, and static WebP/PNG pipelines. Tolerance buttons are always visible in the Remove Background submenu.
   - **Transparent `.gif` Video Export**: Added `VideoOutputFormat` (`WebmSticker` / `Gif` via single-command 2-pass `palettegen`+`paletteuse` with explicit `format=rgba`, `reserve_transparent=1`, `bayer:bayer_scale=5`, and `diff_mode=rectangle`) in `/settings` → **Video Format** (video/GIF inputs only; static PNG/JPG/WebP images remain unaffected). Includes adaptive 3-step size optimization (no upscaling, max `480px`/`400px`, no 30 fps `Crossfade` bump, proportional corner rounding) targeting `<= 2 MB` (3s) / `<= 4 MB` (10s). GIF files are sent via `SendDocument` with `disableContentTypeDetection: true` to prevent Telegram's automatic GIF-to-MP4 conversion and preserve transparency. (Animated WebP was dropped because Telegram/Windows treat it as a static 1-frame image; legacy `VideoFormat = 1` DB rows safely fall back to `WebmSticker`.)
@@ -39,6 +39,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Pure 2-pass VBR with `-aq-mode 2 -enable-tpl 1 -arnr-maxframes 7 -arnr-strength 4 -quality good`, `-cpu-used 1` (`Adaptive`, `96.5%` fill window) / `-cpu-used 0` (`Heavy`, `98.5%` fill window), and `flags=lanczos` + premultiplied alpha scaling.
 - Migrated all Telegram formatted messages from legacy `ParseMode.Markdown` to **`ParseMode.Html`** with unified `StickerStatsFormatter.EscapeHtml(...)` and properly escaped HTML entities (`&amp;`, `&lt;`, `&gt;`).
 - Removed `<Content Include="tools\ffmpeg\win-x64\**\*.*">` copy rule from `TelegramHandlerBot.csproj` so `bin/Debug` and `bin/Release` share one tools folder.
+
+### Removed
+- Removed the redundant `StaticWebpSquare1x1` ("Square 1:1" transparent padding) toggle from `/settings` → **Photo Format** because unified **Aspect Ratio Center-Crop Presets** now cover `1:1` and other ratios without conflicting with user-selected presets (existing SQLite columns remain harmlessly ignored with default `0`).
 
 ---
 

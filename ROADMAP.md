@@ -38,6 +38,9 @@ This roadmap outlines planned features, technical improvements, and architectura
 - [x] **Aspect Ratio Center-Crop Presets**: Optional presets (`Original`, `1:1`, desktop `16:9` / `4:3` / `3:2`, mobile `9:16` / `3:4` / `4:5`) that center-crop incoming media (video, GIF, and static images) to the chosen ratio without adding transparent padding.
 - [ ] **Sticker pack creation / direct upload helper**: Explore Bot API `createNewStickerSet` / `addStickerToSet` to let users build packs directly inside the bot without switching to `@Stickers`.
 
+### 🛠 Developer Experience & Diagnostics
+- [ ] **Dev Mode Processing Summary (Debug Diagnostics)**: In `Development` / `DEBUG` builds (or via a `BotSettings.DevProcessingSummary` config toggle), send a compact summary message alongside each processed media/sticker listing input format, output format + size/dimensions, and active settings (e.g. `Input: MP4 | Output: Video Sticker (WebM, 241 KB, 410×512) | Effects: Crossfade | AR: 4:5 | Compression: Adaptive 3s 1x`). Because Telegram's `SendSticker` does not support captions, attach as a short reply message (or document caption for PNG/GIF).
+
 ### 🔍 Image Upscale & Restoration Mode (Separate Mode)
 - [ ] **Dedicated `/upscale` mode & settings submenu** (isolated from Sticker Mode):
   - Scale options: `1x` (restore / denoise / de-JPEG without resizing) and `2x` (super-resolution).

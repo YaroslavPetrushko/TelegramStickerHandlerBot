@@ -96,7 +96,6 @@ public class UserSettings
     public bool ReformatStickers { get; set; } = true;
     public bool StaticImageAsWebp { get; set; } = false;
     public bool StaticWebpAutoTrim { get; set; } = false;
-    public bool StaticWebpSquare1x1 { get; set; } = false;
     public StaticWebpDelivery WebpDelivery { get; set; } = StaticWebpDelivery.Sticker;
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
     public ChromaKeyTolerance ChromaTolerance { get; set; } = ChromaKeyTolerance.Low;

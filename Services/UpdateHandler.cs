@@ -521,7 +521,6 @@ public class UpdateHandler
                             settings.Corners,
                             settings.RemoveGifBackground,
                             settings.StaticWebpAutoTrim,
-                            settings.StaticWebpSquare1x1,
                             cancellationToken,
                             settings.ChromaTolerance,
                             settings.AspectRatio);
@@ -538,7 +537,6 @@ public class UpdateHandler
                             settings.Corners,
                             settings.RemoveGifBackground,
                             settings.StaticWebpAutoTrim,
-                            settings.StaticWebpSquare1x1,
                             cancellationToken,
                             settings.ChromaTolerance,
                             settings.AspectRatio);
@@ -551,7 +549,6 @@ public class UpdateHandler
                             settings.Corners,
                             settings.RemoveGifBackground,
                             settings.StaticWebpAutoTrim,
-                            settings.StaticWebpSquare1x1,
                             cancellationToken,
                             settings.ChromaTolerance,
                             settings.AspectRatio);
@@ -1286,7 +1283,6 @@ public class UpdateHandler
             staticFormatValueText = Localization.Get("StaticFormatWebP", settings.Language);
             var tags = new List<string>();
             if (settings.StaticWebpAutoTrim) tags.Add("Trim");
-            if (settings.StaticWebpSquare1x1) tags.Add("1:1");
             if (settings.WebpDelivery == StaticWebpDelivery.Document)
                 tags.Add(Localization.Get("StaticTagDoc", settings.Language));
             else if (settings.WebpDelivery == StaticWebpDelivery.Both)
@@ -1832,17 +1828,10 @@ public class UpdateHandler
             var trimLabel = Localization.Get(
                 settings.StaticWebpAutoTrim ? "BtnStaticAutoTrimOn" : "BtnStaticAutoTrimOff",
                 settings.Language);
-            var squareLabel = Localization.Get(
-                settings.StaticWebpSquare1x1 ? "BtnStaticSquareOn" : "BtnStaticSquareOff",
-                settings.Language);
 
             rows.Add(new[]
             {
                 InlineKeyboardButton.WithCallbackData(trimLabel, $"set_val:sttrim:{(settings.StaticWebpAutoTrim ? "off" : "on")}:{ownerId}")
-            });
-            rows.Add(new[]
-            {
-                InlineKeyboardButton.WithCallbackData(squareLabel, $"set_val:stsq:{(settings.StaticWebpSquare1x1 ? "off" : "on")}:{ownerId}")
             });
             rows.Add(new[]
             {
@@ -2199,8 +2188,6 @@ public class UpdateHandler
                     };
                 else if (category == "sttrim")
                     s.StaticWebpAutoTrim = value == "on";
-                else if (category == "stsq")
-                    s.StaticWebpSquare1x1 = value == "on";
                 else if (category == "stdel")
                     s.WebpDelivery = value switch
                     {
@@ -2245,7 +2232,6 @@ public class UpdateHandler
                     break;
                 case "stfmt":
                 case "sttrim":
-                case "stsq":
                 case "stdel":
                     await SendStaticFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
                     break;

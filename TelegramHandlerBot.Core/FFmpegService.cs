@@ -1199,7 +1199,6 @@ public class FFmpegService
         GifBackground removeGifBg,
         ChromaKeyTolerance chromaTolerance,
         bool autoTrim,
-        bool square1x1,
         CancellationToken cancellationToken,
         AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
     {
@@ -1230,19 +1229,13 @@ public class FFmpegService
         // Premultiply RGB by alpha before Lanczos downscaling to prevent white/bright halos on straight-alpha PNGs
         filters.Add("premultiply=inplace=1");
 
-        // Explicit aspect ratio center-crop never adds transparent padding bars;
-        // StaticWebpSquare1x1 padding applies only when AspectRatio is Original.
-        bool applySquarePadding = square1x1 && aspectRatio == AspectRatioPreset.Original;
-
-        // When both auto-trim and 1:1 square framing are enabled, leave a 6px breathing margin inside 512x512;
-        // otherwise keep the longest side exactly 512px to satisfy Telegram's static sticker constraint.
-        int targetSide = (autoTrim && applySquarePadding && !string.IsNullOrEmpty(cropFilter)) ? 500 : 512;
+        // Keep longest side at 512px; use -2 for explicit aspect ratio presets to preserve exact even ratios
         string autoDim = aspectRatio != AspectRatioPreset.Original ? "-2" : "-1";
-        filters.Add($"scale='if(gte(iw,ih),{targetSide},{autoDim})':'if(gte(iw,ih),{autoDim},{targetSide})':flags=lanczos");
+        filters.Add($"scale='if(gte(iw,ih),512,{autoDim})':'if(gte(iw,ih),{autoDim},512)':flags=lanczos");
 
         filters.Add("unpremultiply=inplace=1");
 
-        // Apply corner rounding BEFORE square padding so non-square image corners are rounded properly
+        // Apply corner rounding to the final cropped dimensions
         if (corners == CornerRadius.Circle)
         {
             filters.Add("geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
@@ -1251,11 +1244,6 @@ public class FFmpegService
         {
             int r = (int)corners;
             filters.Add($"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
-        }
-
-        if (applySquarePadding)
-        {
-            filters.Add("pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000");
         }
 
         return string.Join(",", filters);
@@ -1322,7 +1310,6 @@ public class FFmpegService
         CornerRadius corners,
         GifBackground removeGifBg,
         bool autoTrim,
-        bool square1x1,
         CancellationToken cancellationToken,
         ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low,
         AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
@@ -1333,7 +1320,6 @@ public class FFmpegService
             removeGifBg,
             chromaTolerance,
             autoTrim,
-            square1x1,
             cancellationToken,
             aspectRatio);
 
@@ -1346,7 +1332,6 @@ public class FFmpegService
         CornerRadius corners,
         GifBackground removeGifBg,
         bool autoTrim,
-        bool square1x1,
         CancellationToken cancellationToken,
         ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low,
         AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
@@ -1357,7 +1342,6 @@ public class FFmpegService
             removeGifBg,
             chromaTolerance,
             autoTrim,
-            square1x1,
             cancellationToken,
             aspectRatio);
 

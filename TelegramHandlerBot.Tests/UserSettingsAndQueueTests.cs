@@ -50,7 +50,6 @@ public sealed class UserSettingsAndQueueTests : IDisposable
             s.Effect = VideoEffect.Boomerang;
             s.StaticImageAsWebp = true;
             s.StaticWebpAutoTrim = true;
-            s.StaticWebpSquare1x1 = true;
             s.WebpDelivery = StaticWebpDelivery.Both;
             s.RemoveGifBackground = GifBackground.Green;
             s.ChromaTolerance = ChromaKeyTolerance.High;
@@ -69,7 +68,6 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.Equal(VideoEffect.Boomerang, loaded.Effect);
         Assert.True(loaded.StaticImageAsWebp);
         Assert.True(loaded.StaticWebpAutoTrim);
-        Assert.True(loaded.StaticWebpSquare1x1);
         Assert.Equal(StaticWebpDelivery.Both, loaded.WebpDelivery);
         Assert.Equal(GifBackground.Green, loaded.RemoveGifBackground);
         Assert.Equal(ChromaKeyTolerance.High, loaded.ChromaTolerance);
@@ -103,7 +101,6 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.Equal(VideoEffect.None, afterReset.Effect);
         Assert.False(afterReset.StaticImageAsWebp);
         Assert.False(afterReset.StaticWebpAutoTrim);
-        Assert.False(afterReset.StaticWebpSquare1x1);
         Assert.Equal(StaticWebpDelivery.Sticker, afterReset.WebpDelivery);
         Assert.Equal(GifBackground.None, afterReset.RemoveGifBackground);
         Assert.Equal(ChromaKeyTolerance.Low, afterReset.ChromaTolerance);
