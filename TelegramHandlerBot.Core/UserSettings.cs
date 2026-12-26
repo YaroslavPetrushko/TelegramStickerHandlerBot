@@ -57,6 +57,18 @@ public enum VideoOutputFormat
     Gif = 2
 }
 
+public enum AspectRatioPreset
+{
+    Original = 0,
+    Square1x1 = 1,       // 1:1
+    Landscape16x9 = 2,   // 16:9 (Desktop)
+    Landscape4x3 = 3,    // 4:3  (Desktop)
+    Landscape3x2 = 4,    // 3:2  (Desktop / Photo)
+    Portrait9x16 = 5,    // 9:16 (Mobile)
+    Portrait3x4 = 6,     // 3:4  (Mobile)
+    Portrait4x5 = 7      // 4:5  (Mobile)
+}
+
 public enum VideoEffect
 {
     None = 0,
@@ -89,6 +101,7 @@ public class UserSettings
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
     public ChromaKeyTolerance ChromaTolerance { get; set; } = ChromaKeyTolerance.Low;
     public VideoOutputFormat VideoFormat { get; set; } = VideoOutputFormat.WebmSticker;
+    public AspectRatioPreset AspectRatio { get; set; } = AspectRatioPreset.Original;
     public VideoEffect Effect { get; set; } = VideoEffect.None;
     public bool IsWhitelisted { get; set; } = false;
 

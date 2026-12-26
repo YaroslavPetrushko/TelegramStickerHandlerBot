@@ -523,7 +523,8 @@ public class UpdateHandler
                             settings.StaticWebpAutoTrim,
                             settings.StaticWebpSquare1x1,
                             cancellationToken,
-                            settings.ChromaTolerance);
+                            settings.ChromaTolerance,
+                            settings.AspectRatio);
                         await _ffmpegService.EncodeStaticWebpFromPngAsync(
                             tempPngOutputPath!,
                             tempOutputPath,
@@ -539,7 +540,8 @@ public class UpdateHandler
                             settings.StaticWebpAutoTrim,
                             settings.StaticWebpSquare1x1,
                             cancellationToken,
-                            settings.ChromaTolerance);
+                            settings.ChromaTolerance,
+                            settings.AspectRatio);
                     }
                     else
                     {
@@ -551,7 +553,8 @@ public class UpdateHandler
                             settings.StaticWebpAutoTrim,
                             settings.StaticWebpSquare1x1,
                             cancellationToken,
-                            settings.ChromaTolerance);
+                            settings.ChromaTolerance,
+                            settings.AspectRatio);
                     }
                 }
                 else if (outputGif)
@@ -565,7 +568,8 @@ public class UpdateHandler
                         settings.RemoveGifBackground,
                         settings.ChromaTolerance,
                         settings.Effect,
-                        cancellationToken);
+                        cancellationToken,
+                        settings.AspectRatio);
                 }
                 else
                 {
@@ -581,7 +585,8 @@ public class UpdateHandler
                         settings.RemoveGifBackground,
                         settings.Effect,
                         cancellationToken,
-                        settings.ChromaTolerance);
+                        settings.ChromaTolerance,
+                        settings.AspectRatio);
                 }
             }
             finally
@@ -1291,6 +1296,18 @@ public class UpdateHandler
                 staticFormatValueText = $"{staticFormatValueText} [{string.Join(", ", tags)}]";
         }
 
+        var aspectRatioValueText = settings.AspectRatio switch
+        {
+            AspectRatioPreset.Square1x1 => "1:1",
+            AspectRatioPreset.Landscape16x9 => "16:9",
+            AspectRatioPreset.Landscape4x3 => "4:3",
+            AspectRatioPreset.Landscape3x2 => "3:2",
+            AspectRatioPreset.Portrait9x16 => "9:16",
+            AspectRatioPreset.Portrait3x4 => "3:4",
+            AspectRatioPreset.Portrait4x5 => "4:5",
+            _ => Localization.Get("ArOriginal", settings.Language)
+        };
+
         var text = Localization.Format(
             "SettingsTitle",
             settings.Language,
@@ -1300,7 +1317,8 @@ public class UpdateHandler
             StickerStatsFormatter.EscapeHtml(reformatValueText),
             StickerStatsFormatter.EscapeHtml(removeBgValueText),
             StickerStatsFormatter.EscapeHtml(effectValueText),
-            StickerStatsFormatter.EscapeHtml(staticFormatValueText));
+            StickerStatsFormatter.EscapeHtml(staticFormatValueText),
+            StickerStatsFormatter.EscapeHtml(aspectRatioValueText));
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
@@ -1331,6 +1349,11 @@ public class UpdateHandler
                     $"set_menu:vidfmt:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnStaticFormat", settings.Language),
                     $"set_menu:staticfmt:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnAspectRatio", settings.Language),
+                    $"set_menu:aspect:{ownerId}")
             },
             new[]
             {
@@ -1668,6 +1691,65 @@ public class UpdateHandler
         );
     }
 
+    private async Task SendAspectRatioSubmenuAsync(long chatId, long userId, int messageId,
+        CancellationToken cancellationToken, long? ownerUserId = null)
+    {
+        var ownerId = ownerUserId ?? userId;
+        var settings = _userSettingsService.GetSettings(ownerId);
+        string Mark(AspectRatioPreset p) => settings.AspectRatio == p ? " ✅" : "";
+        var text = Localization.Get("SubAspectRatioTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnArOriginal", settings.Language)}{Mark(AspectRatioPreset.Original)}",
+                    $"set_val:ar:orig:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"⬜ 1:1{Mark(AspectRatioPreset.Square1x1)}",
+                    $"set_val:ar:1x1:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"🖥 16:9{Mark(AspectRatioPreset.Landscape16x9)}",
+                    $"set_val:ar:16x9:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"🖥 4:3{Mark(AspectRatioPreset.Landscape4x3)}",
+                    $"set_val:ar:4x3:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"🖥 3:2{Mark(AspectRatioPreset.Landscape3x2)}",
+                    $"set_val:ar:3x2:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"📱 9:16{Mark(AspectRatioPreset.Portrait9x16)}",
+                    $"set_val:ar:9x16:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"📱 3:4{Mark(AspectRatioPreset.Portrait3x4)}",
+                    $"set_val:ar:3x4:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"📱 4:5{Mark(AspectRatioPreset.Portrait4x5)}",
+                    $"set_val:ar:4x5:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+            }
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId,
+            messageId,
+            text,
+            ParseMode.Html,
+            keyboard,
+            cancellationToken
+        );
+    }
+
     private async Task SendEffectsSubmenuAsync(long chatId, long userId, int messageId,
         CancellationToken cancellationToken, long? ownerUserId = null)
     {
@@ -1976,6 +2058,13 @@ public class UpdateHandler
             return;
         }
 
+        if (data.StartsWith("set_menu:aspect"))
+        {
+            await SendAspectRatioSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
         if (data.StartsWith("set_menu:staticfmt"))
         {
             await SendStaticFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
@@ -2079,6 +2168,18 @@ public class UpdateHandler
                         "gif" => VideoOutputFormat.Gif,
                         _ => VideoOutputFormat.WebmSticker
                     };
+                else if (category == "ar")
+                    s.AspectRatio = value switch
+                    {
+                        "1x1" => AspectRatioPreset.Square1x1,
+                        "16x9" => AspectRatioPreset.Landscape16x9,
+                        "4x3" => AspectRatioPreset.Landscape4x3,
+                        "3x2" => AspectRatioPreset.Landscape3x2,
+                        "9x16" => AspectRatioPreset.Portrait9x16,
+                        "3x4" => AspectRatioPreset.Portrait3x4,
+                        "4x5" => AspectRatioPreset.Portrait4x5,
+                        _ => AspectRatioPreset.Original
+                    };
                 else if (category == "eff")
                     s.Effect = value switch
                     {
@@ -2135,6 +2236,9 @@ public class UpdateHandler
                     break;
                 case "vfmt":
                     await SendVideoFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+                    break;
+                case "ar":
+                    await SendAspectRatioSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
                     break;
                 case "eff":
                     await SendEffectsSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);

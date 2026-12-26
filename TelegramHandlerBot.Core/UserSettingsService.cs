@@ -63,7 +63,8 @@ public class UserSettingsService
                     StaticWebpSquare1x1 INTEGER NOT NULL DEFAULT 0,
                     WebpDelivery INTEGER NOT NULL DEFAULT 0,
                     ChromaTolerance INTEGER NOT NULL DEFAULT 0,
-                    VideoFormat INTEGER NOT NULL DEFAULT 0
+                    VideoFormat INTEGER NOT NULL DEFAULT 0,
+                    AspectRatio INTEGER NOT NULL DEFAULT 0
                 );";
 
             using (var command = new SqliteCommand(createTableSql, connection))
@@ -214,6 +215,19 @@ public class UserSettingsService
             {
                 // Ignore
             }
+
+            try
+            {
+                using var alterCommand =
+                    new SqliteCommand("ALTER TABLE UserSettings ADD COLUMN AspectRatio INTEGER NOT NULL DEFAULT 0;",
+                        connection);
+
+                alterCommand.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
+            {
+                // Ignore
+            }
             
             var createStatsTableSql = @"
                 CREATE TABLE IF NOT EXISTS GlobalStats (
@@ -328,9 +342,9 @@ public class UserSettingsService
 
                     var insertSql = @"
 
-                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery, ChromaTolerance, VideoFormat)
+                        INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio)
 
-                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $staticWebpSquare1x1, $webpDelivery, $chromaTolerance, $videoFormat);";
+                        VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, 0, $compCat, $compMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $staticWebpSquare1x1, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio);";
 
 
                     using var command = new SqliteCommand(insertSql, connection, transaction);
@@ -351,6 +365,7 @@ public class UserSettingsService
                     var webpDeliveryParam = command.Parameters.Add("$webpDelivery", SqliteType.Integer);
                     var chromaToleranceParam = command.Parameters.Add("$chromaTolerance", SqliteType.Integer);
                     var videoFormatParam = command.Parameters.Add("$videoFormat", SqliteType.Integer);
+                    var aspectRatioParam = command.Parameters.Add("$aspectRatio", SqliteType.Integer);
 
 
                     var migratedCount = 0;
@@ -376,6 +391,7 @@ public class UserSettingsService
                             webpDeliveryParam.Value = (int)settings.WebpDelivery;
                             chromaToleranceParam.Value = (int)settings.ChromaTolerance;
                             videoFormatParam.Value = (int)settings.VideoFormat;
+                            aspectRatioParam.Value = (int)settings.AspectRatio;
 
 
                             command.ExecuteNonQuery();
@@ -474,6 +490,7 @@ public class UserSettingsService
             userSettings.RemoveGifBackground = GifBackground.None;
             userSettings.ChromaTolerance = ChromaKeyTolerance.Low;
             userSettings.VideoFormat = VideoOutputFormat.WebmSticker;
+            userSettings.AspectRatio = AspectRatioPreset.Original;
             userSettings.Effect = VideoEffect.None;
             userSettings.Language = preserveLanguage ? preservedLang : BotLanguage.UA;
             userSettings.IsWhitelisted = isWhitelisted;
@@ -491,7 +508,7 @@ public class UserSettingsService
 
             var querySql = @"
 
-                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery, ChromaTolerance, VideoFormat
+                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio
 
                 FROM UserSettings
                 WHERE UserId = $userId;";
@@ -535,7 +552,10 @@ public class UserSettingsService
                         : ChromaKeyTolerance.Low,
                     VideoFormat = reader.FieldCount > 14 && !reader.IsDBNull(14) && Enum.IsDefined(typeof(VideoOutputFormat), reader.GetInt32(14))
                         ? (VideoOutputFormat)reader.GetInt32(14)
-                        : VideoOutputFormat.WebmSticker
+                        : VideoOutputFormat.WebmSticker,
+                    AspectRatio = reader.FieldCount > 15 && !reader.IsDBNull(15) && Enum.IsDefined(typeof(AspectRatioPreset), reader.GetInt32(15))
+                        ? (AspectRatioPreset)reader.GetInt32(15)
+                        : AspectRatioPreset.Original
                 };
         }
 
@@ -555,8 +575,8 @@ public class UserSettingsService
             connection.Open();
 
             var insertSql = @"
-                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery, ChromaTolerance, VideoFormat)
-                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $staticWebpSquare1x1, $webpDelivery, $chromaTolerance, $videoFormat);";
+                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, StaticWebpSquare1x1, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio)
+                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $staticWebpSquare1x1, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio);";
 
 
             using var command = new SqliteCommand(insertSql, connection);
@@ -576,6 +596,7 @@ public class UserSettingsService
             command.Parameters.AddWithValue("$webpDelivery", (int)settings.WebpDelivery);
             command.Parameters.AddWithValue("$chromaTolerance", (int)settings.ChromaTolerance);
             command.Parameters.AddWithValue("$videoFormat", (int)settings.VideoFormat);
+            command.Parameters.AddWithValue("$aspectRatio", (int)settings.AspectRatio);
 
             command.ExecuteNonQuery();
             _logger.LogDebug("Saved user settings for UserId {UserId} to SQLite.", settings.UserId);

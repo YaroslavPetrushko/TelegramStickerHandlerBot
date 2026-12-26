@@ -401,4 +401,106 @@ public sealed class FFmpegServiceIntegrationTests : IDisposable
         Assert.Equal(240, height);
         Assert.True(new FileInfo(outputGif).Length <= 2 * 1024 * 1024);
     }
+
+    [Fact]
+    public async Task ConvertToWebmStickerAsync_AspectRatioPortrait9x16_CenterCropsWithoutAlphaPadding()
+    {
+        var inputMp4 = Path.Combine(_tempDir, "ar_src.mp4");
+        var outputWebm = Path.Combine(_tempDir, "ar_9x16.webm");
+
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=640x360:r=24:d=1.5",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            inputMp4);
+
+        await _service.ConvertToWebmStickerAsync(
+            inputMp4,
+            outputWebm,
+            isPhoto: false,
+            VideoCompressionCategory.UpTo3s,
+            VideoCompressionMode.Adaptive,
+            VideoSpeed.Speed1x,
+            CornerRadius.None,
+            GifBackground.None,
+            VideoEffect.None,
+            CancellationToken.None,
+            ChromaKeyTolerance.Low,
+            AspectRatioPreset.Portrait9x16);
+
+        Assert.True(File.Exists(outputWebm));
+        Assert.True(new FileInfo(outputWebm).Length <= 256 * 1024);
+
+        var (codec, width, height, pixFmt) = await ProbeVideoStreamAsync(outputWebm);
+        Assert.Equal("vp9", codec);
+        Assert.Equal("yuv420p", pixFmt);
+        Assert.Equal(288, width);
+        Assert.Equal(512, height);
+    }
+
+    [Fact]
+    public async Task ConvertToStaticPngFileAsync_AspectRatioLandscape16x9_CenterCropsAndSkipsSquarePadding()
+    {
+        var inputPng = Path.Combine(_tempDir, "ar_sq_src.png");
+        var outputPng = Path.Combine(_tempDir, "ar_16x9.png");
+
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=600x600:d=1",
+            "-frames:v", "1",
+            inputPng);
+
+        await _service.ConvertToStaticPngFileAsync(
+            inputPng,
+            outputPng,
+            CornerRadius.None,
+            GifBackground.None,
+            autoTrim: false,
+            square1x1: true,
+            CancellationToken.None,
+            ChromaKeyTolerance.Low,
+            AspectRatioPreset.Landscape16x9);
+
+        Assert.True(File.Exists(outputPng));
+        var (codec, width, height, _) = await ProbeVideoStreamAsync(outputPng);
+        Assert.Equal("png", codec);
+        Assert.Equal(512, width);
+        Assert.Equal(288, height);
+        Assert.Equal(255, await ProbePixelAlphaAsync(outputPng, 0, 0));
+    }
+
+    [Fact]
+    public async Task ConvertToGifAsync_AspectRatioSquare1x1_CenterCropsWithoutUpscaling()
+    {
+        var inputMp4 = Path.Combine(_tempDir, "ar_gif_src.mp4");
+        var outputGif = Path.Combine(_tempDir, "ar_1x1.gif");
+
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=640x360:r=15:d=1.0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            inputMp4);
+
+        await _service.ConvertToGifAsync(
+            inputMp4,
+            outputGif,
+            VideoCompressionCategory.UpTo3s,
+            VideoSpeed.Speed1x,
+            CornerRadius.None,
+            GifBackground.None,
+            ChromaKeyTolerance.Low,
+            VideoEffect.None,
+            CancellationToken.None,
+            AspectRatioPreset.Square1x1);
+
+        Assert.True(File.Exists(outputGif));
+        var (codec, width, height, _) = await ProbeVideoStreamAsync(outputGif);
+        Assert.Equal("gif", codec);
+        Assert.Equal(360, width);
+        Assert.Equal(360, height);
+        Assert.True(new FileInfo(outputGif).Length <= 2 * 1024 * 1024);
+    }
 }

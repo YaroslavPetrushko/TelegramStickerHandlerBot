@@ -68,7 +68,8 @@ public class StickerStatsFormatterAndLocalizationTests
             StickerStatsFormatter.EscapeHtml("Enabled"),
             StickerStatsFormatter.EscapeHtml("Black"),
             StickerStatsFormatter.EscapeHtml("Crossfade"),
-            StickerStatsFormatter.EscapeHtml("WebP [Trim, 1:1, PNG]")
+            StickerStatsFormatter.EscapeHtml("WebP [Trim, 1:1, PNG]"),
+            StickerStatsFormatter.EscapeHtml("16:9")
         ];
 
         foreach (var key in Localization.HtmlTemplateKeys)

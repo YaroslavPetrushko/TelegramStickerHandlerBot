@@ -55,6 +55,7 @@ public sealed class UserSettingsAndQueueTests : IDisposable
             s.RemoveGifBackground = GifBackground.Green;
             s.ChromaTolerance = ChromaKeyTolerance.High;
             s.VideoFormat = VideoOutputFormat.Gif;
+            s.AspectRatio = AspectRatioPreset.Portrait9x16;
             s.IsWhitelisted = true;
         });
 
@@ -73,18 +74,22 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.Equal(GifBackground.Green, loaded.RemoveGifBackground);
         Assert.Equal(ChromaKeyTolerance.High, loaded.ChromaTolerance);
         Assert.Equal(VideoOutputFormat.Gif, loaded.VideoFormat);
+        Assert.Equal(AspectRatioPreset.Portrait9x16, loaded.AspectRatio);
         Assert.True(loaded.IsWhitelisted);
 
         // Legacy VideoFormat = 1 (removed AnimatedWebp) should safely fall back to WebmSticker
+        // and invalid AspectRatio = 999 should safely fall back to Original
         using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
         {
             conn.Open();
-            using var cmd = new SqliteCommand("UPDATE UserSettings SET VideoFormat = 1 WHERE UserId = 42;", conn);
+            using var cmd = new SqliteCommand("UPDATE UserSettings SET VideoFormat = 1, AspectRatio = 999 WHERE UserId = 42;", conn);
             Assert.Equal(1, cmd.ExecuteNonQuery());
         }
 
         var legacyFallbackSvc = new UserSettingsService(NullLogger<UserSettingsService>.Instance, _dbPath);
-        Assert.Equal(VideoOutputFormat.WebmSticker, legacyFallbackSvc.GetSettings(42).VideoFormat);
+        var fallbackSettings = legacyFallbackSvc.GetSettings(42);
+        Assert.Equal(VideoOutputFormat.WebmSticker, fallbackSettings.VideoFormat);
+        Assert.Equal(AspectRatioPreset.Original, fallbackSettings.AspectRatio);
 
         // Reset preserves language & whitelist
         reloadedSvc.ResetSettings(42, preserveLanguage: true);
@@ -103,6 +108,7 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.Equal(GifBackground.None, afterReset.RemoveGifBackground);
         Assert.Equal(ChromaKeyTolerance.Low, afterReset.ChromaTolerance);
         Assert.Equal(VideoOutputFormat.WebmSticker, afterReset.VideoFormat);
+        Assert.Equal(AspectRatioPreset.Original, afterReset.AspectRatio);
     }
 
     [Fact]

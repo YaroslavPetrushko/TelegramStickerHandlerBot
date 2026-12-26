@@ -386,6 +386,27 @@ public class FFmpegService
         return (targetDuration, outputDuration, activeEffect, speedupFactor);
     }
 
+    private static string? BuildAspectRatioCropFilter(AspectRatioPreset preset)
+    {
+        (int num, int den) = preset switch
+        {
+            AspectRatioPreset.Square1x1 => (1, 1),
+            AspectRatioPreset.Landscape16x9 => (16, 9),
+            AspectRatioPreset.Landscape4x3 => (4, 3),
+            AspectRatioPreset.Landscape3x2 => (3, 2),
+            AspectRatioPreset.Portrait9x16 => (9, 16),
+            AspectRatioPreset.Portrait3x4 => (3, 4),
+            AspectRatioPreset.Portrait4x5 => (4, 5),
+            _ => (0, 0)
+        };
+
+        if (num <= 0 || den <= 0)
+            return null;
+
+        // Exact center-crop without adding transparent padding; nearest-even dimensions keep yuv420p/yuva420p happy.
+        return $"crop='if(gt(iw*{den},ih*{num}),min(trunc(iw/2)*2,max(2,round(ih*{num}/{den}/2)*2)),max(2,trunc(iw/2)*2))':'if(gt(iw*{den},ih*{num}),max(2,trunc(ih/2)*2),min(trunc(ih/2)*2,max(2,round(iw*{den}/{num}/2)*2)))':'(iw-ow)/2':'(ih-oh)/2'";
+    }
+
     private static string BuildVideoFilterGraph(
         double speedup,
         VideoEffect activeEffect,
@@ -397,11 +418,13 @@ public class FFmpegService
         GifBackground removeGifBg,
         ChromaKeyTolerance chromaTolerance,
         int maxDimension = 512,
-        bool allowUpscale = true)
+        bool allowUpscale = true,
+        AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
     {
         var culture = System.Globalization.CultureInfo.InvariantCulture;
         var preFilters = new List<string>();
         string targetPixFmt = needsAlpha ? "yuva420p" : "yuv420p";
+        var cropFilter = BuildAspectRatioCropFilter(aspectRatio);
         string scaleFilter = allowUpscale
             ? $"scale='if(gte(iw,ih),{maxDimension},-2)':'if(gte(iw,ih),-2,{maxDimension})':flags=lanczos"
             : $"scale='if(gte(iw,ih),trunc(min(iw,{maxDimension})/2)*2,-2)':'if(gte(iw,ih),-2,trunc(min(ih,{maxDimension})/2)*2)':flags=lanczos";
@@ -412,6 +435,8 @@ public class FFmpegService
             var keyFilter = BuildColorkeyFilter(removeGifBg, chromaTolerance);
             if (!string.IsNullOrEmpty(keyFilter))
                 preFilters.Add(keyFilter);
+            if (!string.IsNullOrEmpty(cropFilter))
+                preFilters.Add(cropFilter);
             preFilters.Add("premultiply=inplace=1");
             preFilters.Add(scaleFilter);
             preFilters.Add("unpremultiply=inplace=1");
@@ -419,6 +444,8 @@ public class FFmpegService
         }
         else
         {
+            if (!string.IsNullOrEmpty(cropFilter))
+                preFilters.Add(cropFilter);
             preFilters.Add(scaleFilter);
             preFilters.Add("format=yuv420p");
         }
@@ -500,7 +527,8 @@ public class FFmpegService
         GifBackground removeGifBg,
         VideoEffect effect,
         CancellationToken cancellationToken,
-        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low)
+        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low,
+        AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
     {
         string effectiveInputPath = inputPath;
         string? tempPngPath = null;
@@ -544,7 +572,7 @@ public class FFmpegService
             if (isPhoto)
             {
                 _logger.LogInformation("Converting photo {InputPath} to WebM sticker with default parameters (Duration: 3s, CRF: 24, Bitrate: 300K).", inputPath);
-                string photoFilters = BuildVideoFilterGraph(1.0, VideoEffect.None, 3.0, compressionCategory, 30.0, needsAlpha: true, corners, removeGifBg, chromaTolerance);
+                string photoFilters = BuildVideoFilterGraph(1.0, VideoEffect.None, 3.0, compressionCategory, 30.0, needsAlpha: true, corners, removeGifBg, chromaTolerance, aspectRatio: aspectRatio);
                 string photoArgs = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{photoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
 
                 await RunFFmpegCommandAsync(photoArgs, cancellationToken);
@@ -596,7 +624,7 @@ public class FFmpegService
             {
                 case VideoCompressionMode.Trim:
                 {
-                    string videoFilters = BuildVideoFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory, initialFps, needsAlpha, corners, removeGifBg, chromaTolerance);
+                    string videoFilters = BuildVideoFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory, initialFps, needsAlpha, corners, removeGifBg, chromaTolerance, aspectRatio: aspectRatio);
                     await ExecuteTrimCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, targetPixFmt, outputDuration, cancellationToken);
                     break;
                 }
@@ -616,7 +644,7 @@ public class FFmpegService
                     for (int i = 0; i < fpsLadder.Count; i++)
                     {
                         double attemptFps = fpsLadder[i];
-                        string videoFilters = BuildVideoFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory, attemptFps, needsAlpha, corners, removeGifBg, chromaTolerance);
+                        string videoFilters = BuildVideoFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory, attemptFps, needsAlpha, corners, removeGifBg, chromaTolerance, aspectRatio: aspectRatio);
                         fitFound = await SearchBestFitAsync(profile, effectiveInputPath, outputPath, inputDecoder, videoFilters, targetPixFmt, outputDuration, cancellationToken);
                         if (fitFound)
                             break;
@@ -662,7 +690,8 @@ public class FFmpegService
         GifBackground removeGifBg,
         ChromaKeyTolerance chromaTolerance,
         VideoEffect effect,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
     {
         var probe = await ProbeVideoInfoAsync(inputPath, cancellationToken);
         var decoderArgs = GetAlphaInputDecoderArgs(probe.Codec);
@@ -710,7 +739,8 @@ public class FFmpegService
                     removeGifBg,
                     chromaTolerance,
                     maxDimension: step.MaxDimension,
-                    allowUpscale: false);
+                    allowUpscale: false,
+                    aspectRatio: aspectRatio);
 
                 string gifFilterGraph =
                     $"{baseFilters},format=rgba,split[gif_s0][gif_s1];" +
@@ -1170,7 +1200,8 @@ public class FFmpegService
         ChromaKeyTolerance chromaTolerance,
         bool autoTrim,
         bool square1x1,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
     {
         var filters = new List<string> { "format=rgba" };
 
@@ -1190,13 +1221,24 @@ public class FFmpegService
             }
         }
 
+        var aspectCropFilter = BuildAspectRatioCropFilter(aspectRatio);
+        if (!string.IsNullOrEmpty(aspectCropFilter))
+        {
+            filters.Add(aspectCropFilter);
+        }
+
         // Premultiply RGB by alpha before Lanczos downscaling to prevent white/bright halos on straight-alpha PNGs
         filters.Add("premultiply=inplace=1");
 
+        // Explicit aspect ratio center-crop never adds transparent padding bars;
+        // StaticWebpSquare1x1 padding applies only when AspectRatio is Original.
+        bool applySquarePadding = square1x1 && aspectRatio == AspectRatioPreset.Original;
+
         // When both auto-trim and 1:1 square framing are enabled, leave a 6px breathing margin inside 512x512;
         // otherwise keep the longest side exactly 512px to satisfy Telegram's static sticker constraint.
-        int targetSide = (autoTrim && square1x1 && !string.IsNullOrEmpty(cropFilter)) ? 500 : 512;
-        filters.Add($"scale='if(gte(iw,ih),{targetSide},-1)':'if(gte(iw,ih),-1,{targetSide})':flags=lanczos");
+        int targetSide = (autoTrim && applySquarePadding && !string.IsNullOrEmpty(cropFilter)) ? 500 : 512;
+        string autoDim = aspectRatio != AspectRatioPreset.Original ? "-2" : "-1";
+        filters.Add($"scale='if(gte(iw,ih),{targetSide},{autoDim})':'if(gte(iw,ih),{autoDim},{targetSide})':flags=lanczos");
 
         filters.Add("unpremultiply=inplace=1");
 
@@ -1211,7 +1253,7 @@ public class FFmpegService
             filters.Add($"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
         }
 
-        if (square1x1)
+        if (applySquarePadding)
         {
             filters.Add("pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000");
         }
@@ -1282,7 +1324,8 @@ public class FFmpegService
         bool autoTrim,
         bool square1x1,
         CancellationToken cancellationToken,
-        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low)
+        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low,
+        AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
     {
         string filterGraph = await BuildStaticImageFilterGraphAsync(
             inputPath,
@@ -1291,7 +1334,8 @@ public class FFmpegService
             chromaTolerance,
             autoTrim,
             square1x1,
-            cancellationToken);
+            cancellationToken,
+            aspectRatio);
 
         await EncodeWebpWithinLimitAsync(inputPath, outputPath, filterGraph, cancellationToken);
     }
@@ -1304,7 +1348,8 @@ public class FFmpegService
         bool autoTrim,
         bool square1x1,
         CancellationToken cancellationToken,
-        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low)
+        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low,
+        AspectRatioPreset aspectRatio = AspectRatioPreset.Original)
     {
         string filterGraph = await BuildStaticImageFilterGraphAsync(
             inputPath,
@@ -1313,7 +1358,8 @@ public class FFmpegService
             chromaTolerance,
             autoTrim,
             square1x1,
-            cancellationToken);
+            cancellationToken,
+            aspectRatio);
 
         var args = new[]
         {

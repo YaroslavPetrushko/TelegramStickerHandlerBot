@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Aspect Ratio Center-Crop Presets**:
+  - Added `AspectRatioPreset` (`Original`, `1:1`, desktop `16:9` / `4:3` / `3:2`, mobile `9:16` / `3:4` / `4:5`) in `/settings` → **Aspect Ratio (Crop)**, persisted in SQLite (`AspectRatio` column + `ALTER TABLE` migration).
+  - Center-crops incoming photos, videos, and GIFs with even dimensions (`trunc(.../2)*2`) and zero transparent padding (opaque videos remain `yuv420p`; explicit aspect presets override `StaticWebpSquare1x1` padding on static images while `Original` preserves existing behavior).
 - **Media Processing Enhancements**:
   - **Custom Chroma Key Presets & Tolerance**: Added `Green` (`0x00FF00`) and `Blue` (`0x0000FF`) presets alongside `Black`/`White`, plus `ChromaKeyTolerance` (`Low: 0.05/0.05`, `Medium: 0.15/0.08`, `High: 0.28/0.12`) shared across video, GIF, and static WebP/PNG pipelines. Tolerance buttons are always visible in the Remove Background submenu.
   - **Transparent `.gif` Video Export**: Added `VideoOutputFormat` (`WebmSticker` / `Gif` via single-command 2-pass `palettegen`+`paletteuse` with explicit `format=rgba`, `reserve_transparent=1`, `bayer:bayer_scale=5`, and `diff_mode=rectangle`) in `/settings` → **Video Format** (video/GIF inputs only; static PNG/JPG/WebP images remain unaffected). Includes adaptive 3-step size optimization (no upscaling, max `480px`/`400px`, no 30 fps `Crossfade` bump, proportional corner rounding) targeting `<= 2 MB` (3s) / `<= 4 MB` (10s). GIF files are sent via `SendDocument` with `disableContentTypeDetection: true` to prevent Telegram's automatic GIF-to-MP4 conversion and preserve transparency. (Animated WebP was dropped because Telegram/Windows treat it as a static 1-frame image; legacy `VideoFormat = 1` DB rows safely fall back to `WebmSticker`.)

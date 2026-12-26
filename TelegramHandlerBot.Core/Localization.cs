@@ -16,6 +16,7 @@ public static class Localization
         "SubReformatTitle",
         "SubStaticFormatTitle",
         "SubVideoFormatTitle",
+        "SubAspectRatioTitle",
         "SubLangTitle",
         "SubRemoveBgTitle"
     ];
@@ -68,8 +69,8 @@ public static class Localization
             { BotLanguage.ENG, "❌ An error occurred while processing media:\n{0}" }
         }},
         { "SettingsTitle", new() {
-            { BotLanguage.UA, "⚙️ <b>Налаштування створення стікерів</b>\n\n• <b>Мова (Language):</b> {0}\n• <b>Стиснення:</b> {1}\n• <b>Заокруглення кутів:</b> {2}\n• <b>Реформатування стікерів:</b> {3}\n• <b>Видалення фону:</b> {4}\n• <b>Ефекти:</b> {5}\n• <b>Формат зображень:</b> {6}\n\nВиберіть опцію нижче для зміни:" },
-            { BotLanguage.ENG, "⚙️ <b>Sticker Creation Settings</b>\n\n• <b>Language:</b> {0}\n• <b>Compression:</b> {1}\n• <b>Corner rounding:</b> {2}\n• <b>Sticker reformatting:</b> {3}\n• <b>Background removal:</b> {4}\n• <b>Effects:</b> {5}\n• <b>Static image format:</b> {6}\n\nSelect an option below to change:" }
+            { BotLanguage.UA, "⚙️ <b>Налаштування створення стікерів</b>\n\n• <b>Мова (Language):</b> {0}\n• <b>Стиснення:</b> {1}\n• <b>Заокруглення кутів:</b> {2}\n• <b>Реформатування стікерів:</b> {3}\n• <b>Видалення фону:</b> {4}\n• <b>Ефекти:</b> {5}\n• <b>Формат зображень:</b> {6}\n• <b>Співвідношення сторін:</b> {7}\n\nВиберіть опцію нижче для зміни:" },
+            { BotLanguage.ENG, "⚙️ <b>Sticker Creation Settings</b>\n\n• <b>Language:</b> {0}\n• <b>Compression:</b> {1}\n• <b>Corner rounding:</b> {2}\n• <b>Sticker reformatting:</b> {3}\n• <b>Background removal:</b> {4}\n• <b>Effects:</b> {5}\n• <b>Static image format:</b> {6}\n• <b>Aspect ratio:</b> {7}\n\nSelect an option below to change:" }
         }},
         // Options strings
         { "LangUA", new() { { BotLanguage.UA, "Українська 🇺🇦" }, { BotLanguage.ENG, "Ukrainian 🇺🇦" } } },
@@ -92,6 +93,7 @@ public static class Localization
         { "BtnLanguage", new() { { BotLanguage.UA, "🌐 Мова / Language" }, { BotLanguage.ENG, "🌐 Language / Мова" } } },
         { "BtnVideoFormat", new() { { BotLanguage.UA, "🎞 Формат відео" }, { BotLanguage.ENG, "🎞 Video Format" } } },
         { "BtnStaticFormat", new() { { BotLanguage.UA, "🖼 Формат фото" }, { BotLanguage.ENG, "🖼 Photo Format" } } },
+        { "BtnAspectRatio", new() { { BotLanguage.UA, "✂️ Співвідношення сторін" }, { BotLanguage.ENG, "✂️ Aspect Ratio (Crop)" } } },
         { "BtnPacksChannel", new() { { BotLanguage.UA, "📊 Канал та стікерпаки" }, { BotLanguage.ENG, "📊 Channel & Packs" } } },
         { "BtnResetDefaults", new() { { BotLanguage.UA, "🔄 Скинути налаштування" }, { BotLanguage.ENG, "🔄 Reset Settings" } } },
         { "ResetSuccessAlert", new() { { BotLanguage.UA, "✅ Налаштування скинуто до стандартних!" }, { BotLanguage.ENG, "✅ Settings have been reset to defaults!" } } },
@@ -169,6 +171,14 @@ public static class Localization
         }},
         { "BtnVidWebm", new() { { BotLanguage.UA, "🎬 WebM стікер" }, { BotLanguage.ENG, "🎬 WebM Sticker" } } },
         { "BtnVidGif", new() { { BotLanguage.UA, "👾 GIF" }, { BotLanguage.ENG, "👾 GIF" } } },
+
+        // Submenu: Aspect Ratio Center-Crop Presets
+        { "SubAspectRatioTitle", new() {
+            { BotLanguage.UA, "✂️ <b>Співвідношення сторін (кадрування по центру)</b>\n\nОберіть пресет для автоматичного кадрування вхідних фото, відео та GIF по центру (без додавання прозорих полів):\n\n• <b>Оригінал:</b> зберегти вихідні пропорції.\n• <b>1:1:</b> квадратний кадр.\n• <b>Десктоп:</b> <code>16:9</code>, <code>4:3</code>, <code>3:2</code>.\n• <b>Мобільні:</b> <code>9:16</code>, <code>3:4</code>, <code>4:5</code>." },
+            { BotLanguage.ENG, "✂️ <b>Aspect Ratio (Center-Crop Presets)</b>\n\nChoose a preset to center-crop incoming photos, videos, and GIFs to the target ratio (no transparent padding added):\n\n• <b>Original:</b> keep source aspect ratio.\n• <b>1:1:</b> square crop.\n• <b>Desktop:</b> <code>16:9</code>, <code>4:3</code>, <code>3:2</code>.\n• <b>Mobile:</b> <code>9:16</code>, <code>3:4</code>, <code>4:5</code>." }
+        }},
+        { "BtnArOriginal", new() { { BotLanguage.UA, "🔄 Оригінал" }, { BotLanguage.ENG, "🔄 Original" } } },
+        { "ArOriginal", new() { { BotLanguage.UA, "Оригінал" }, { BotLanguage.ENG, "Original" } } },
 
         // Submenu: Language
         { "SubLangTitle", new() {
