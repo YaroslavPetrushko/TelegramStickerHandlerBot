@@ -1,116 +1,102 @@
-# 🎬 Telegram Media Encoder & Sticker Pack Statistics Bot
-
-A lightweight, robust, and highly configurable Telegram bot built on **.NET 10.0** that combines advanced media-to-WebM video sticker conversion with automated sticker pack statistics tracking and channel synchronization.
-
-It uses **FFmpeg** under the hood for hardware/software video filtering and encoding, **SQLite** for thread-safe state persistence, and provides rich interactive inline interfaces in both **English 🇬🇧** and **Ukrainian 🇺🇦**.
-
-📚 **Project Docs:** [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)  
-*(Routine fixes and minor updates are tracked in `CHANGELOG.md`; this README is updated only for major features and setup changes.)*
-
----
-
-## ✨ Features
-
-### 📊 Sticker Pack Channel Statistics Tracking
-- **Automatic Channel Integration**: Detects when the bot is added to a statistics channel as an administrator via `MyChatMember` updates, verifying necessary permissions (`CanPostMessages`, `CanEditMessages`).
-- **Interactive Setup Wizard (`/addpack`)**:
-  - Configure sticker packs by sending a sticker from the pack, its link, or short name.
-  - Set the pack's creation date with a convenient `📅 Today` shortcut or manual date input (`DD.MM.YYYY`).
-  - Bind to an existing channel post (via post forward, direct message ID, or channel link) or let the bot automatically generate and track a new channel post.
-  - Set reminder schedules: `Daily (08:00 UTC / 10:00 UTC+2)`, `Monthly (1st of each month)`, `Custom interval (hours)`, or `Manual`.
-- **Intelligent `@Stickers` Parser**:
-  - Parses forwarded `/packstats` reports from `@Stickers` in both **English** and **Ukrainian** localization (e.g. `Статистика набору наліпок`, `Використано/Встановлено/Вилучено сьогодні/вчора`, `Усього використань/встановлень/вилучень`).
-  - Supports both `t.me/addstickers/...` and `telegram.me/addstickers/...` links, multi-period summaries, and date ranges.
-  - Prevents accidental triggers of the media converter fallback prompt when forwarding text stats.
-- **Automated Channel Post Synchronizer**:
-  - Computes deltas (`+1 972 📈`, `+91 📈`, `+5`) compared to previous snapshot.
-  - Formats and instantly posts or edits the bound post in the channel using Markdown:
-    ```markdown
-    Stickerpack: [Pack Title](https://t.me/addstickers/pack_name)
-    Created - 04.03.2026
-
-    *Last stats*
-    All time used: 12 684 (+1 972 📈)
-    All time installed: 746 (+91 📈)
-    All time deleted: 29 (+5)
-    ```
-- **Consolidated Reminder Scheduler**:
-  - Background service checks for due reminders every minute.
-  - If multiple packs trigger simultaneously (e.g. on the 1st of the month), consolidates them into a single summary reminder message with direct links to `@Stickers` `/packstats`.
-- **Streamlined Sticker Pack Management (`/packs`)**:
-  - Compact **10-pack pagination grid** (5 rows × 2 columns).
-  - Clean pagination navigation bar (`⬅️`, `📄 page / totalPages`, `➡️`).
-  - Dedicated **Action Card View** per pack (*"What action do you want to perform with this sticker pack?"*) offering `🔄 Refresh Stats`, `🗑 Delete from bot DB`, and `🔙 Back to list` to prevent accidental missclick deletions.
+<div align="center">
+  <img src="assets/bot-icon.png" width="112" height="112" alt="TelegramHandlerBot Icon" />
+  <h1>TelegramHandlerBot</h1>
+  <p><strong>Telegram Media Encoder, AI Image Upscaler &amp; Sticker Pack Statistics Bot</strong></p>
+  <p>
+    🇬🇧 <strong>English</strong> &nbsp;|&nbsp; <a href="README.uk.md">🇺🇦 Українська</a>
+  </p>
+  <p>
+    <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a>
+  </p>
+</div>
 
 ---
 
-### 🎬 Advanced Video & Media Processing
-- **Multi-Format Processing**: Convert photos (JPG, PNG, WebP), videos (MP4, WebM, MOV), transparent/animated GIFs, documents, and existing Telegram stickers.
-- **Static `.webp` Sticker Mode**: Optional toggle in `/settings` to output static images (PNG, JPG, WebP) as Telegram static `.webp` stickers (`512px` max side, `<= 512 KB`, alpha transparency, corner rounding, and chroma key support) instead of 3s `.webm` video stickers.
-- **Aspect Ratio & Geometry Preservation**: Scales video dimensions to match Telegram's exact constraints (largest dimension is 512px, the other is scale-proportional and even) without adding empty padding or black bars.
-- **Size-Constrained Multi-Pass Encoding**: Strict adherence to Telegram's **256 KB** sticker size limit via adaptive multi-pass VP9 encoding with yuva420p alpha transparency.
-- **Advanced Video Compression Engine**:
-  - **Duration Categories**:
-    - `⏱ Up to 3s`: Telegram standard video sticker limit.
-    - `⏱ Up to 10s`: Extended duration stickers.
-  - **Compression Modes**:
-    - `🧠 Adaptive (Top-Down)`: Iterative quality search from high-quality down to 256 KB with dynamic step-down ratio and binary mini-step interpolation for maximum visual fidelity without exceeding 256 KB.
-    - `✂️ Trim`: Cut video strictly to the target duration while preserving highest possible bitrate and sharpness.
-    - `📦 Heavy (Bottom-Up)`: Starts with guaranteed baseline parameters and tests upward quality upgrades, automatically falling back if a pass exceeds 256 KB.
-  - **Video Playback Speed**: Accelerate videos by `1x`, `1.5x`, or `2x` via filter-level timestamp manipulation (`setpts`) without redundant re-encodes.
-- **Geometric Corner Rounding**: Pixel-level masking via FFmpeg `geq` filter (`None`, `Small: 20px`, `Medium: 40px`, `Large: 80px`, `Circle / Ellipse`) with mathematical radius clamping (`min(r, min(W/2, H/2))`) to prevent distortion on non-square media.
-- **Chroma Key Background Removal**: Key out black or white solid backgrounds from GIFs that lost transparency during Telegram's upload compression.
-- **Sticker Extraction & Reformatting**: Convert existing Telegram stickers (static WebP -> transparent PNG, animated TGS, video WebM) back to customizable original files.
-- **Dual Localization**: Fully localized in **Ukrainian 🇺🇦** and **English 🇬🇧** with reactive language switching.
+A fast, configurable **.NET 10.0** Telegram bot that combines high-efficiency video/static sticker conversion (**WebM VP9**, static **WebP**, transparent **GIF**), portable **Real-ESRGAN (Vulkan)** AI image restoration/upscaling, and automated multi-channel **@Stickers** statistics tracking.
+
+Powered by **FFmpeg**, **Real-ESRGAN ncnn-vulkan**, and **SQLite**, with a fully localized interactive interface in **English 🇬🇧** and **Ukrainian 🇺🇦**.
+
+*(Routine fixes and minor enhancements are tracked in [CHANGELOG.md](CHANGELOG.md); this README covers core features, setup, and usage.)*
 
 ---
+
+## ✨ Key Features
+
+### 🎬 Video, GIF & Static Sticker Processing
+- **VP9 Video Stickers (`<= 256 KB`)**:
+  - Smart alpha detection: opaque clips encode as `yuv420p` to spend 100% of the byte budget on visual detail; alpha/rounded/chroma-keyed clips use `yuva420p`.
+  - Pure 2-pass VBR engine (`-aq-mode 2 -enable-tpl 1 -arnr-maxframes 7 -arnr-strength 4`) with `Adaptive` (`-cpu-used 1`, ~96.5% fill window), `Heavy` (`-cpu-used 0`, ~98.5% fill window), and `Trim` modes.
+  - Preserves native FPS (`10–30 fps`, automatic step-down `20` → `15` fps when complex clips exceed 256 KB), duration limits (`3s` / `10s`), and speed multipliers (`1x` / `1.5x` / `2x`).
+- **Static `.webp` Sticker Mode (`<= 512 KB`)**:
+  - Dedicated toggle for static images (`.png`, `.jpg`, `.jpeg`, `.webp`) with premultiplied alpha scaling (`premultiply` / `unpremultiply`) to eliminate white contour halos.
+  - Optional **Auto-trim transparent margins** (`alphaextract,bbox`).
+  - Flexible delivery: **Sticker** (`.webp`), **PNG File** (lossless RGBA `.png`, avoiding Telegram's automatic `.webp` document-to-sticker promotion), or **Both**.
+- **Transparent `.gif` Export**:
+  - Single-command 2-pass `palettegen` + `paletteuse` (`format=rgba`, `bayer:bayer_scale=5`, `diff_mode=rectangle`).
+  - 3-step adaptive size optimizer (no upscaling, no 30 fps `Crossfade` bump, targeting `<= 2 MB` for 3s / `<= 4 MB` for 10s).
+  - Delivered via `SendDocument(..., disableContentTypeDetection: true)` so Telegram skips GIF-to-MP4 conversion and preserves transparency.
+- **Time & Loop Effects** *(video/GIF inputs)*: `Crossfade`, `Boomerang`, `Reverse`, and `Freeze Frame`.
+- **Aspect Ratio Center-Crop Presets** *(photos, videos & GIFs)*: `Original`, `1:1`, desktop (`16:9`, `4:3`, `3:2`), and mobile (`9:16`, `3:4`, `4:5`) — nearest-even center-crop with zero transparent padding.
+- **Corner Rounding & Chroma Key**:
+  - Geometric rounding (`None`, `Small`, `Medium`, `Large`, `Circle / Ellipse`) scaled proportionally to frame size.
+  - Chroma key presets (`Black`, `White`, `Green`, `Blue`) with 3 tolerance levels (`Low: 0.05`, `Medium: 0.15`, `High: 0.28`).
+- **Sticker Extraction & Reformatting**: Forward any sticker (`.webp` → transparent `.png`, `.webm` → `.mp4`/`.webm`, `.tgs`) when reformatting is disabled, or reformat existing stickers using your active settings.
 
 ### 🔍 Image Upscale & Restoration Mode (`/upscale`)
-- Dedicated mode isolated from Sticker Mode with its own settings (`1x Restore` / `2x Upscale`, `Photo` / `Art & Anime` models, `Denoise`, `Sharpen`, `PNG` / `WebP` output).
-- Powered by portable **`realesrgan-ncnn-vulkan`** (Vulkan GPU, auto-downloaded to `tools/realesrgan/win-x64/` or via `scripts/ensure-upscaler.ps1`) with automatic alpha-safe **FFmpeg** fallback (`deblock` / `hqdn3d` / `cas` + `lanczos`).
-- Guarded by a dedicated `MaxConcurrentUpscales` semaphore (default `1`), `MaxUpscaleInputDimension` (`2048px`), tiled inference (`UpscaleTileSize = 256`), and uncompressed `SendDocument` delivery (with 48 MB PNG→WebP fallback).
+- Isolated mode separate from Sticker Mode, plus one-shot `/upscale` as a reply or caption to any image.
+- **Scale & Model Presets**: `1x Restore` (denoise & de-artifact without resizing) and `2x Upscale` using **`realesrgan-x4plus`** (`Photo`) or **`realesrgan-x4plus-anime`** (`Art / Anime`).
+- **Enhancement Filters**: `Denoise` (`Off` / `Low` / `Med` / `High` via `deblock` + `hqdn3d`, split/merged around the alpha plane to preserve transparency) and `Sharpen` (`Off` / `Subtle` / `Strong` via `cas`).
+- **Portable Engine + Automatic Fallback**: Auto-downloads `realesrgan-ncnn-vulkan` (`v0.2.5.0`) into `tools/realesrgan/win-x64/`. If Vulkan GPU or the binary is unavailable, falls back seamlessly to alpha-safe FFmpeg Lanczos + denoise/CAS.
+- **Guardrails & Delivery**: Dedicated `MaxConcurrentUpscales` semaphore (default `1`), `MaxUpscaleInputDimension` (`2048px`), tiled inference (`UpscaleTileSize = 256`), timeout + process-tree termination, and uncompressed `SendDocument` delivery (`PNG` / `WebP`, automatic PNG → WebP fallback above `48 MB`).
+
+### 📊 Sticker Pack Statistics & Multi-Channel Manager
+- **Multi-Channel Support**: Link multiple statistics channels per user (`UserChannels` composite key `(UserId, ChannelId)` with automatic transactional SQLite migration). Pick the target channel during `/addpack` and manage/unlink channels inside `/packs`.
+- **Interactive Setup Wizard (`/addpack`)**: Step-by-step binding of pack short name/sticker, creation date (`Today` or `DD.MM.YYYY`), existing/new channel post, and reminder schedule (`Monthly`, `Daily`, `Every 12h`, `Custom 1–720h`, `Manual`).
+- **Pack Management & Editing (`/packs`)**: 10-pack paginated grid (5×2) with an Action Card showing channel, post ID, and interval — plus **Edit Settings** to change reminder frequency, creation date, linked post ID, or linked channel without deleting the pack.
+- **Stats History & Trend Reports (`/packhistory`)**: Computes **7-day (weekly)** and **30-day (monthly)** growth deltas, renders Unicode trend sparklines (`▁▂▃▄▅▆▇█`), and lists recent snapshots from `StickerPackStatsHistory`.
+- **Localized `@Stickers` Parser & Scheduler**: Parses English, Ukrainian, and Russian `/packstats` reports, supports both 4-argument and 2-step `/setstats <short_name>`, updates channel posts in HTML (`ParseMode.Html`), and sends consolidated multi-pack reminders via `PeriodicTimer`.
+
+### 🛡️ Reliability, Concurrency & Dev Diagnostics
+- **Per-User FIFO Queue (`UserMediaQueue`)**: Sequential processing per user with flood protection (`MaxUserQueueLimit`), whitelist bypass (`/white_list`), and idle queue cleanup.
+- **Separate Semaphores & Timeouts**: Isolated `_ffmpegSemaphore` and `_upscaleSemaphore`, configurable process timeouts with `Kill(entireProcessTree: true)`, and a **20 MB** Telegram `getFile` guard.
+- **Unified `/cancel`**: Aborts active/queued media jobs **and** any active `/addpack`, pack-edit, or 2-step `/setstats` session.
+- **SQLite Integrity**: `WAL` journal mode, `busy_timeout = 5000`, `ForeignKeys = true` (`ON DELETE CASCADE`), and domain-scoped `.NET 10` `Lock` synchronization.
+- **Dev Mode Processing Summary**: Automatically active in `#if DEBUG` builds or `Development` environment (or overridden via `DevProcessingSummary` in `appsettings.json`), displaying input/output formats, sizes, dimensions, active settings, and encode time (video/GIF only). Attached as document caption for `PNG`/`GIF` or reply message for stickers.
+- **Automated Test Suite**: 61 **xUnit** unit and FFmpeg integration tests covering parser, HTML formatters, localization XML validity, SQLite migrations/CRUD, queue invariants, media pipelines, and upscaler fallbacks.
 
 ---
 
-### 🛡️ Concurrency, DoS Protection & Resilience
-- **Per-User Sequential Queue (`UserMediaQueue`)**: Eliminates race conditions and guarantees FIFO order for each user's submissions.
-- **Rate Limiting & Flood Protection**: Rejects extra requests when a user's queue exceeds `MaxUserQueueLimit`.
-- **Global Concurrency Semaphore**: Prevents CPU starvation by throttling simultaneous FFmpeg encodes via `MaxConcurrentEncodes`.
-- **Process Timeout & Zombie Tree Killer**: Enforces `ProcessTimeoutSeconds` on FFmpeg/FFprobe and terminates entire process trees on cancellation or timeout.
-- **20 MB Guard**: Pre-download file size check prevents Telegram API `400 Bad Request: file is too big`.
-- **Task Cancellation (`/cancel`)**: Users can cleanly cancel their currently running and pending jobs at any time.
-- **Persistence & Administration**:
-  - **SQLite Database**: Thread-safe persistence of user settings, tracked packs, stats history, channel configurations, and username mappings.
-  - **Whitelist System**: Admin whitelist (`/white_list`) allowing designated users to bypass queue limits.
-  - **Automated Temp Cleanup**: Purges leftover temporary files on startup and runs a periodic background cleanup for files older than 1 hour.
+## 🛠️ Tech Stack
 
----
-
-## 🛠️ Tech Stack & Dependencies
-
-- **Runtime**: [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- **Telegram APIs**: [Telegram.Bot v22.10.3.1](https://github.com/TelegramBots/Telegram.Bot)
-- **Database**: [Microsoft.Data.Sqlite v10.0.12](https://www.nuget.org/packages/Microsoft.Data.Sqlite)
-- **Video Engine**: FFmpeg / FFprobe (VP9, libvpx, yuva420p)
-- **Configuration & Hosting**: `Microsoft.Extensions.Hosting v10.0.12` and `Microsoft.Extensions.Configuration.Binder v10.0.12`
+| Component | Details |
+| :--- | :--- |
+| **Runtime** | [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (C# 14) |
+| **Telegram API** | `Telegram.Bot` `v22.10.3.1` |
+| **Database** | `Microsoft.Data.Sqlite` `v10.0.12` (WAL + Foreign Keys) |
+| **Media Engine** | Shared **FFmpeg / FFprobe** (`GyanD/codexffmpeg` `full_build-shared`, auto-managed) |
+| **AI Upscaler** | Portable **Real-ESRGAN ncnn-vulkan** `v0.2.5.0` (auto-managed, optional FFmpeg fallback) |
+| **Hosting & Testing** | `Microsoft.Extensions.Hosting` `v10.0.12`, `xUnit` `v2.9.3` |
 
 ---
 
 ## 📁 Project Structure
 
-```
-├── TelegramHandlerBot.sln           # Solution referencing host, Core, and Tests
-├── Program.cs                       # Application bootstrap, DI, FFmpeg bootstrapper, and Host configuration
-├── TelegramHandlerBot.csproj        # Worker Service host project file
-├── appsettings.json                 # Bot settings (Token, Username, AdminId, Limits, FFmpeg options)
+```text
+├── TelegramHandlerBot.sln           # Solution (host, Core library, xUnit tests)
+├── TelegramHandlerBot.csproj        # Worker Service host (embeds assets/bot-icon.ico)
+├── Program.cs                       # DI setup, FFmpeg & Upscaler bootstrappers, host start
+├── appsettings.json                 # Local config (gitignored; see setup example below)
+├── assets/
+│   ├── bot-icon.png                 # 1024×1024 avatar for BotFather (/setuserpic)
+│   └── bot-icon.ico                 # Multi-size Windows icon (16/32/48/64/128/256 px)
 ├── scripts/
-│   ├── ensure-ffmpeg.ps1            # Standalone CLI downloader/updater for shared FFmpeg binaries
-│   └── ensure-upscaler.ps1          # Standalone CLI downloader for portable Real-ESRGAN (Vulkan)
-├── tools/
-│   ├── ffmpeg/win-x64/              # Single shared FFmpeg full_build-shared folder (auto-managed)
-│   └── realesrgan/win-x64/          # Portable Real-ESRGAN ncnn-vulkan + models (auto-managed)
-├── Services/                        # Host layer (UpdateHandler, BotBackgroundService, PackManager, Scheduler)
-├── TelegramHandlerBot.Core/         # Core class library (FFmpegService, FFmpegBootstrapper, SQLite, Parser, Formatter, Localization, Queue)
+│   ├── ensure-ffmpeg.ps1            # Standalone downloader/updater for shared FFmpeg
+│   └── ensure-upscaler.ps1          # Standalone downloader for Real-ESRGAN (Vulkan)
+├── tools/                           # Shared auto-managed binaries (gitignored)
+│   ├── ffmpeg/win-x64/              # FFmpeg full_build-shared + ffmpeg-manifest.json
+│   └── realesrgan/win-x64/          # realesrgan-ncnn-vulkan.exe + models/
+├── Services/                        # Telegram host layer (UpdateHandler, BotBackgroundService, PackManager, Scheduler)
+├── TelegramHandlerBot.Core/         # Core library (FFmpegService, ImageUpscalerService, Bootstrappers, SQLite, Parser, Formatter, Localization, Queue)
 └── TelegramHandlerBot.Tests/        # xUnit unit & FFmpeg integration test suite
 ```
 
@@ -120,85 +106,84 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 
 ### 1. Prerequisites
 - Install [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
-- **FFmpeg & FFprobe**: On Windows x64, binaries (`full_build-shared`, without `ffplay.exe`) are automatically downloaded and updated into the single shared folder `tools/ffmpeg/win-x64/` on startup via `FFmpegBootstrapper` (configurable via `AutoUpdateFFmpeg`, `FFmpegUpdateCheckHours`, `ToolsDirectory`). You can also manage or pre-fetch them manually:
+- **FFmpeg & Real-ESRGAN (Windows x64)**: Automatically downloaded into `tools/` on startup by `FFmpegBootstrapper` and `UpscalerBootstrapper`. You can also pre-fetch or verify them manually:
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\scripts\ensure-ffmpeg.ps1
-  powershell -ExecutionPolicy Bypass -File .\scripts\ensure-ffmpeg.ps1 -CheckOnly
+  powershell -ExecutionPolicy Bypass -File .\scripts\ensure-upscaler.ps1
   ```
-  On Linux/macOS, ensure `ffmpeg` and `ffprobe` are available in `PATH` or set `FFmpegPath`/`FFprobePath` in `appsettings.json`.
+  On Linux/macOS, provide `ffmpeg`/`ffprobe` in `PATH` (or configure `FFmpegPath`/`FFprobePath`/`UpscalerPath` in `appsettings.json`).
 
 ### 2. Configuration
-Create or edit `appsettings.json` in the root of the project:
+Create `appsettings.json` in the repository root:
 ```json
 {
   "Telegram": {
     "Token": "YOUR_TELEGRAM_BOT_TOKEN",
     "BotUsername": "@YourBotUsername",
     "AdminId": "YOUR_ADMIN_CHAT_ID",
+    "OfflineMessageLimitMinutes": 5,
     "MaxConcurrentEncodes": 2,
     "MaxUserQueueLimit": 2,
     "ProcessTimeoutSeconds": 60,
-    "OfflineMessageLimitMinutes": 5
+    "AutoUpdateFFmpeg": true,
+    "FFmpegUpdateCheckHours": 24,
+    "AutoDownloadUpscaler": true,
+    "MaxConcurrentUpscales": 1,
+    "MaxUpscaleInputDimension": 2048,
+    "UpscaleTileSize": 256,
+    "UpscaleTimeoutSeconds": 180
   }
 }
 ```
+*(Optional: set `"DevProcessingSummary": true/false` to override automatic Debug/Development behavior.)*
 
-### 3. Run the Bot
+### 3. Build, Test & Run
 ```bash
 dotnet restore
+dotnet test
 dotnet run
 ```
 
+### 4. Recommended BotFather Settings
+| Setting | Value | Reason |
+| :--- | :--- | :--- |
+| **Allow Groups** (`/setjoingroups`) | `Enabled` | Enables `/sticker` and `/upscale` replies in group chats. |
+| **Group Privacy** (`/setprivacy`) | `Enabled (ON)` | Bot only reads explicit commands in groups. |
+| **Inline Mode** (`/setinline`) | `Disabled (OFF)` | Not implemented (encoding exceeds inline timeouts). |
+| **Menu Button** | `Commands` | Displays the `/` command menu next to the input box. |
+| **Channel Admin Rights** | `Post` + `Edit Messages` | Required for publishing and updating stats channel posts. |
+| **Bot Avatar** (`/setuserpic`) | `assets/bot-icon.png` | Official bot icon. |
+
 ---
 
-## ⚙️ Commands & Interactive Settings
+## ⚙️ Commands
 
 ### User Commands
-- `/start` - Sends welcome message and usage instructions.
-- `/sticker` - Creates a video sticker from replied media in group or private chats using your individual conversion settings.
-- `/upscale` - Opens the Image Upscale & Restoration Mode menu (`1x`/`2x`), or upscales replied/captioned image media directly.
-- `/settings` - Displays interactive inline keyboard menu for media conversion.
-- `/stats` - Displays global bot statistics (media received, stickers created, reformatted, total volume).
-- `/cancel` - Aborts the user's currently processing and queued tasks.
-- `/packs` - Opens the sticker pack & channel statistics management menu (paginated list, action card menu).
-- `/addpack` - Starts the interactive wizard to register a sticker pack for statistics tracking.
-- `/setstats <short_name>` - Manually binds the next forwarded `@Stickers` stats message to a specific sticker pack.
+| Command | Description |
+| :--- | :--- |
+| `/start` | Start the bot and view usage instructions. |
+| `/settings` | Open the Sticker Mode settings menu (compression, rounding, chroma key, effects, formats, aspect ratio, language). |
+| `/sticker` | Create a sticker from replied or captioned media using your settings (works in groups and private chats). |
+| `/upscale` | Open the AI Upscale & Restoration Mode menu (`1x`/`2x`), or upscale a replied/captioned image directly. |
+| `/packs` | Manage tracked sticker packs, edit pack settings, view trends, and manage linked channels. |
+| `/addpack` | Start the interactive wizard to register a new sticker pack for statistics tracking. |
+| `/packhistory` | View 7-day / 30-day growth deltas, trend sparkline, and recent snapshots for a pack. |
+| `/setstats` | Update stats directly (`/setstats <short_name> <used> <installed> <deleted>`) or bind the next forwarded `@Stickers` report (`/setstats <short_name>`). |
+| `/stats` | Display global bot statistics (media received, stickers created/reformatted, images upscaled, volume). |
+| `/cancel` | Cancel the current media queue or active `/addpack`, pack-edit, or `/setstats` session. |
 
 ### Admin Commands
-- `/status` - Displays real-time server information, memory usage, active queues, and semaphore slots.
-- `/white_list` - Shows and manages whitelisted users (with inline delete buttons).
-- `/white_list add <id|@username>` - Adds a user to the whitelist.
-
-### Settings Menu (`/settings`)
-- **Compression**:
-  - Duration Category: `⏱ Up to 3s` / `⏱ Up to 10s`
-  - Compression Mode: `🧠 Adaptive` / `✂️ Trim` / `📦 Heavy Compression`
-  - Speed: `1x` / `1.5x` / `2x`
-- **Corners**: `None`, `Small (20px)`, `Medium (40px)`, `Large (80px)`, `Circle / Ellipse`.
-- **Chroma Key (GIF Background Removal)**: `Disabled`, `Black`, `White`.
-- **Static Image Format**: `WebM (video)` / `WebP (static)`.
-- **Sticker Extraction**: Enabled / Disabled.
-- **Language**: `Українська 🇺🇦` / `English 🇬🇧`.
-- **Reset Settings**: Restores default preferences while preserving interface language.
+| Command | Description |
+| :--- | :--- |
+| `/status` (`/health`, `/check`) | Show health status, active queues, FFmpeg/Upscale semaphore slots, active upscaler engine, and memory usage. |
+| `/white_list [id\|@username]` | View whitelisted users or add/remove users who bypass queue limits. |
 
 ---
 
-## 📖 How to Track Sticker Pack Statistics
+## 📖 Tracking Sticker Pack Statistics
 
-1. **Add Bot to Your Channel**:
-   - Add the bot to your statistics channel (e.g. `@MyStickerStats`) as an administrator with permissions to post and edit messages.
-2. **Add a Sticker Pack**:
-   - Send `/addpack` to the bot and follow the interactive wizard.
-   - Send a sticker from the pack or paste its link/short name.
-   - Enter or select the creation date (`📅 Today` or `DD.MM.YYYY`).
-   - Forward a post from your channel (or provide its ID/link), or choose to let the bot create a new post.
-   - Select your desired reminder schedule.
-3. **Receive Scheduled Reminders**:
-   - At the scheduled time, the bot will remind you to check your stats from `@Stickers`.
-   - If multiple packs are due at the same time, you will receive one consolidated reminder listing all packs with direct links.
-4. **Update Channel Statistics**:
-   - In `@Stickers`, run `/packstats`, select your pack, and forward the reply directly to your bot.
-   - The bot parses the metrics, updates the SQLite database, calculates deltas, and automatically edits/creates the post in your channel.
-5. **Manage Packs (`/packs`)**:
-   - Browse your packs using the 10-pack pagination grid (`⬅️`, `➡️`).
-   - Tap any pack to open its action menu to refresh the channel post or delete the pack from tracking.
+1. **Link a Channel**: Add the bot as an administrator to your statistics channel with **Post Messages** and **Edit Messages** permissions. (You can link multiple channels.)
+2. **Add a Pack**: Run `/addpack`, pick a channel (if you have more than one), send a sticker or pack link, set the creation date, bind an existing post (or let the bot create a new one), and pick your reminder interval.
+3. **Receive Reminders**: A background scheduler sends consolidated reminders when updates are due.
+4. **Sync Reports**: Forward the `/packstats` reply from `@Stickers` directly to the bot (or use `/setstats`). The bot computes deltas, records history, and edits the channel post automatically.
+5. **Analyze & Edit**: Use `/packs` or `/packhistory` to inspect 7-day / 30-day trends, edit reminder frequency/date/post/channel, or unlink channels and packs.
