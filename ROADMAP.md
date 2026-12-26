@@ -26,10 +26,10 @@ This roadmap outlines planned features, technical improvements, and architectura
 ## 🚀 Mid-Term
 
 ### Sticker Pack Statistics & Channel Manager Enhancements
-- [ ] **Edit existing pack settings from `/packs` Action Card**: Change reminder frequency (`Daily` / `Monthly` / `Custom hours` / `Manual`), creation date, or linked channel post ID without deleting and re-adding the pack.
-- [ ] **Multi-channel support**: Allow a user to link and manage more than one statistics channel (relaxing the single-channel-per-user `UserChannels` primary key).
-- [ ] **Stats history & trend reports**: Command or inline button to view historical growth charts/summaries from `StickerPackStatsHistory` (weekly/monthly deltas).
-- [ ] **Manual `/setstats` & `/addpack` cancellation via `/cancel`**: Ensure `/cancel` also aborts any active `/addpack` wizard session cleanly.
+- [x] **Edit existing pack settings from `/packs` Action Card**: Change reminder frequency (`Daily` / `Monthly` / `Custom hours` / `Manual`), creation date, linked channel post ID, or linked channel without deleting and re-adding the pack.
+- [x] **Multi-channel support**: Allow a user to link and manage more than one statistics channel (composite primary key `(UserId, ChannelId)` with safe SQLite rebuild migration, channel selector in `/addpack`, and channel manager view in `/packs`).
+- [x] **Stats history & trend reports**: Inline button and `/packhistory` command displaying historical 7-day / 30-day growth deltas, Unicode trend sparklines, and recent snapshots from `StickerPackStatsHistory`.
+- [x] **Manual `/setstats` & `/addpack` cancellation via `/cancel`**: `/cancel` aborts active `/addpack`, pack-edit, and 2-step `/setstats <short_name>` sessions cleanly (and reports whether queue, session, or both were cancelled).
 
 ### Media Processing Enhancements
 - [x] **Upgraded `Adaptive` / `Heavy` VP9 compression engine (video only)**: Smart opaque (`yuv420p`) vs alpha (`yuva420p`) detection, native FPS preservation with automatic step-down fallback (`20` / `15` fps when complex clips exceed 256 KB), `-aq-mode 2 -enable-tpl 1 -arnr`, pure 2-pass VBR (`-cpu-used 1`/`0`), tighter fill windows (`96.5%`/`98.5%`), and `lanczos` + premultiplied alpha scaling.

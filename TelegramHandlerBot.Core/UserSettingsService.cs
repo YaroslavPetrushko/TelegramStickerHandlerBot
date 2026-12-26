@@ -264,14 +264,15 @@ public class UserSettingsService
 
             var createStickerPackTablesSql = @"
                 CREATE TABLE IF NOT EXISTS UserChannels (
-                    UserId INTEGER PRIMARY KEY,
+                    UserId INTEGER NOT NULL,
                     ChannelId INTEGER NOT NULL,
                     ChannelTitle TEXT NOT NULL,
                     UpdateInterval INTEGER NOT NULL DEFAULT 1,
                     CustomIntervalHours INTEGER NOT NULL DEFAULT 24,
                     IsActive INTEGER NOT NULL DEFAULT 1,
                     CreatedAtUtc TEXT NOT NULL,
-                    LastGlobalSyncUtc TEXT
+                    LastGlobalSyncUtc TEXT,
+                    PRIMARY KEY (UserId, ChannelId)
                 );
 
                 CREATE TABLE IF NOT EXISTS TrackedStickerPacks (
@@ -321,6 +322,9 @@ public class UserSettingsService
                 cleanupOrphansCmd.ExecuteNonQuery();
             }
 
+            // Migrate legacy single-channel-per-user UserChannels table to composite PRIMARY KEY (UserId, ChannelId)
+            MigrateUserChannelsToMultiChannelIfNeeded(connection);
+
             _logger.LogInformation("SQLite database initialized successfully at {DbPath}.", _dbPath);
         }
         catch (Exception ex)
@@ -328,6 +332,52 @@ public class UserSettingsService
             _logger.LogCritical(ex, "Failed to initialize SQLite database at {DbPath}.", _dbPath);
             throw;
         }
+    }
+
+    private void MigrateUserChannelsToMultiChannelIfNeeded(SqliteConnection connection)
+    {
+        string? tableSql;
+        using (var ddlCmd = new SqliteCommand(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='UserChannels';",
+            connection))
+        {
+            tableSql = ddlCmd.ExecuteScalar()?.ToString();
+        }
+
+        if (string.IsNullOrWhiteSpace(tableSql) ||
+            tableSql.Contains("PRIMARY KEY (UserId, ChannelId)", StringComparison.OrdinalIgnoreCase) ||
+            tableSql.Contains("PRIMARY KEY(UserId, ChannelId)", StringComparison.OrdinalIgnoreCase) ||
+            tableSql.Contains("PRIMARY KEY(UserId,ChannelId)", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _logger.LogInformation("Migrating legacy UserChannels schema to multi-channel composite PRIMARY KEY (UserId, ChannelId)...");
+
+        using var tx = connection.BeginTransaction();
+        using (var rebuildCmd = new SqliteCommand(@"
+            CREATE TABLE UserChannels_new (
+                UserId INTEGER NOT NULL,
+                ChannelId INTEGER NOT NULL,
+                ChannelTitle TEXT NOT NULL,
+                UpdateInterval INTEGER NOT NULL DEFAULT 1,
+                CustomIntervalHours INTEGER NOT NULL DEFAULT 24,
+                IsActive INTEGER NOT NULL DEFAULT 1,
+                CreatedAtUtc TEXT NOT NULL,
+                LastGlobalSyncUtc TEXT,
+                PRIMARY KEY (UserId, ChannelId)
+            );
+            INSERT OR IGNORE INTO UserChannels_new (UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc)
+            SELECT UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc
+            FROM UserChannels;
+            DROP TABLE UserChannels;
+            ALTER TABLE UserChannels_new RENAME TO UserChannels;", connection, tx))
+        {
+            rebuildCmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        _logger.LogInformation("UserChannels table migrated to multi-channel schema successfully.");
     }
 
     private void MigrateJsonSettingsIfNeeded()
@@ -862,8 +912,7 @@ public class UserSettingsService
                 var sql = @"
                     INSERT INTO UserChannels (UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc)
                     VALUES ($userId, $channelId, $title, $interval, $customHours, $isActive, $createdAt, $lastSync)
-                    ON CONFLICT(UserId) DO UPDATE SET
-                        ChannelId = excluded.ChannelId,
+                    ON CONFLICT(UserId, ChannelId) DO UPDATE SET
                         ChannelTitle = excluded.ChannelTitle,
                         UpdateInterval = excluded.UpdateInterval,
                         CustomIntervalHours = excluded.CustomIntervalHours,
@@ -892,6 +941,11 @@ public class UserSettingsService
 
     public UserChannelConfig? GetUserChannel(long userId)
     {
+        return GetUserChannels(userId, activeOnly: false).FirstOrDefault();
+    }
+
+    public UserChannelConfig? GetUserChannel(long userId, long channelId)
+    {
         lock (_packsLock)
         {
             try
@@ -900,33 +954,87 @@ public class UserSettingsService
                 connection.Open();
 
                 var sql = @"SELECT UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc
-                            FROM UserChannels WHERE UserId = $userId;";
+                            FROM UserChannels WHERE UserId = $userId AND ChannelId = $channelId;";
                 using var command = new SqliteCommand(sql, connection);
                 command.Parameters.AddWithValue("$userId", userId);
+                command.Parameters.AddWithValue("$channelId", channelId);
 
                 using var reader = command.ExecuteReader();
                 if (reader.Read())
-                {
-                    return new UserChannelConfig
-                    {
-                        UserId = reader.GetInt64(0),
-                        ChannelId = reader.GetInt64(1),
-                        ChannelTitle = reader.GetString(2),
-                        UpdateInterval = (StatsUpdateInterval)reader.GetInt32(3),
-                        CustomIntervalHours = reader.GetInt32(4),
-                        IsActive = reader.GetInt32(5) == 1,
-                        CreatedAtUtc = DateTime.TryParse(reader.GetString(6), null, System.Globalization.DateTimeStyles.RoundtripKind, out var cDate) ? cDate : DateTime.UtcNow,
-                        LastGlobalSyncUtc = !reader.IsDBNull(7) && DateTime.TryParse(reader.GetString(7), null, System.Globalization.DateTimeStyles.RoundtripKind, out var sDate) ? sDate : null
-                    };
-                }
+                    return ReadUserChannel(reader);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to get UserChannel for user {UserId}.", userId);
+                _logger.LogError(ex, "Failed to get UserChannel for user {UserId}, channel {ChannelId}.", userId, channelId);
             }
             return null;
         }
     }
+
+    public List<UserChannelConfig> GetUserChannels(long userId, bool activeOnly = false)
+    {
+        var list = new List<UserChannelConfig>();
+        lock (_packsLock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = activeOnly
+                    ? @"SELECT UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc
+                        FROM UserChannels WHERE UserId = $userId AND IsActive = 1 ORDER BY CreatedAtUtc ASC;"
+                    : @"SELECT UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc
+                        FROM UserChannels WHERE UserId = $userId ORDER BY IsActive DESC, CreatedAtUtc ASC;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$userId", userId);
+
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    list.Add(ReadUserChannel(reader));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to get UserChannels for user {UserId}.", userId);
+            }
+        }
+        return list;
+    }
+
+    public bool RemoveUserChannel(long userId, long channelId)
+    {
+        lock (_packsLock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "DELETE FROM UserChannels WHERE UserId = $userId AND ChannelId = $channelId;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$userId", userId);
+                command.Parameters.AddWithValue("$channelId", channelId);
+                return command.ExecuteNonQuery() > 0;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to remove UserChannel {ChannelId} for user {UserId}.", channelId, userId);
+                return false;
+            }
+        }
+    }
+
+    private static UserChannelConfig ReadUserChannel(SqliteDataReader reader) => new()
+    {
+        UserId = reader.GetInt64(0),
+        ChannelId = reader.GetInt64(1),
+        ChannelTitle = reader.GetString(2),
+        UpdateInterval = (StatsUpdateInterval)reader.GetInt32(3),
+        CustomIntervalHours = reader.GetInt32(4),
+        IsActive = reader.GetInt32(5) == 1,
+        CreatedAtUtc = DateTime.TryParse(reader.GetString(6), null, System.Globalization.DateTimeStyles.RoundtripKind, out var cDate) ? cDate : DateTime.UtcNow,
+        LastGlobalSyncUtc = !reader.IsDBNull(7) && DateTime.TryParse(reader.GetString(7), null, System.Globalization.DateTimeStyles.RoundtripKind, out var sDate) ? sDate : null
+    };
 
     public void DeactivateUserChannelByChannelId(long channelId)
     {
@@ -1300,6 +1408,100 @@ public class UserSettingsService
                 _logger.LogError(ex, "Failed to update reminder schedule for pack {PackId}.", packId);
             }
         }
+    }
+
+    public void UpdatePackCreatedDate(long packId, DateTime createdDate)
+    {
+        lock (_packsLock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "UPDATE TrackedStickerPacks SET CreatedDate = $createdDate WHERE Id = $packId;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$createdDate", createdDate.ToString("O"));
+                command.Parameters.AddWithValue("$packId", packId);
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to update CreatedDate for pack {PackId}.", packId);
+            }
+        }
+    }
+
+    public void UpdatePackChannelBinding(long packId, long? channelId, int? channelMessageId)
+    {
+        lock (_packsLock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = "UPDATE TrackedStickerPacks SET ChannelId = $channelId, ChannelMessageId = $messageId WHERE Id = $packId;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$channelId", channelId.HasValue ? channelId.Value : DBNull.Value);
+                command.Parameters.AddWithValue("$messageId", channelMessageId.HasValue ? channelMessageId.Value : DBNull.Value);
+                command.Parameters.AddWithValue("$packId", packId);
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to update channel binding for pack {PackId}.", packId);
+            }
+        }
+    }
+
+    public List<StickerPackStatsHistory> GetPackStatsHistory(long packId, int limit = 60)
+    {
+        var list = new List<StickerPackStatsHistory>();
+        lock (_packsLock)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+
+                var sql = @"
+                    SELECT Id, PackId, RecordedUtc, Used, Installed, Deleted, DiffUsed, DiffInstalled, DiffDeleted
+                    FROM (
+                        SELECT Id, PackId, RecordedUtc, Used, Installed, Deleted, DiffUsed, DiffInstalled, DiffDeleted
+                        FROM StickerPackStatsHistory
+                        WHERE PackId = $packId
+                        ORDER BY RecordedUtc DESC
+                        LIMIT $limit
+                    )
+                    ORDER BY RecordedUtc ASC;";
+                using var command = new SqliteCommand(sql, connection);
+                command.Parameters.AddWithValue("$packId", packId);
+                command.Parameters.AddWithValue("$limit", Math.Max(1, limit));
+
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    list.Add(new StickerPackStatsHistory
+                    {
+                        Id = reader.GetInt64(0),
+                        PackId = reader.GetInt64(1),
+                        RecordedUtc = DateTime.TryParse(reader.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind, out var rDate) ? rDate : DateTime.UtcNow,
+                        Used = reader.GetInt64(3),
+                        Installed = reader.GetInt64(4),
+                        Deleted = reader.GetInt64(5),
+                        DiffUsed = reader.GetInt64(6),
+                        DiffInstalled = reader.GetInt64(7),
+                        DiffDeleted = reader.GetInt64(8)
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to load stats history for pack {PackId}.", packId);
+            }
+        }
+        return list;
     }
 
     public void UpdatePackScheduleSettings(long packId, StatsUpdateInterval interval, int customHours, DateTime? nextReminderUtc)

@@ -248,4 +248,88 @@ public sealed class UserSettingsAndQueueTests : IDisposable
 
         Assert.Equal([10, 20], fifo);
     }
+
+    [Fact]
+    public void UserChannels_MigratesLegacySingleChannelSchema_AndSupportsMultipleChannels()
+    {
+        var legacyDbPath = Path.Combine(_tempDir, "legacy_channels.db");
+        using (var conn = new SqliteConnection($"Data Source={legacyDbPath}"))
+        {
+            conn.Open();
+            using var cmd = new SqliteCommand(@"
+                CREATE TABLE UserChannels (
+                    UserId INTEGER PRIMARY KEY,
+                    ChannelId INTEGER NOT NULL,
+                    ChannelTitle TEXT NOT NULL,
+                    UpdateInterval INTEGER NOT NULL DEFAULT 1,
+                    CustomIntervalHours INTEGER NOT NULL DEFAULT 24,
+                    IsActive INTEGER NOT NULL DEFAULT 1,
+                    CreatedAtUtc TEXT NOT NULL,
+                    LastGlobalSyncUtc TEXT
+                );
+                INSERT INTO UserChannels (UserId, ChannelId, ChannelTitle, UpdateInterval, CustomIntervalHours, IsActive, CreatedAtUtc, LastGlobalSyncUtc)
+                VALUES (77, -100111, 'Primary Stats', 1, 24, 1, '2026-01-01T08:00:00Z', NULL);", conn);
+            cmd.ExecuteNonQuery();
+        }
+
+        var svc = new UserSettingsService(NullLogger<UserSettingsService>.Instance, legacyDbPath);
+        svc.UpsertUserChannel(new UserChannelConfig
+        {
+            UserId = 77,
+            ChannelId = -100222,
+            ChannelTitle = "Second Stats",
+            IsActive = true,
+            CreatedAtUtc = new DateTime(2026, 2, 1, 8, 0, 0, DateTimeKind.Utc)
+        });
+
+        var allChannels = svc.GetUserChannels(77);
+        Assert.Equal(2, allChannels.Count);
+        Assert.Equal("Primary Stats", svc.GetUserChannel(77, -100111)?.ChannelTitle);
+        Assert.Equal("Second Stats", svc.GetUserChannel(77, -100222)?.ChannelTitle);
+
+        svc.DeactivateUserChannelByChannelId(-100111);
+        var activeOnly = svc.GetUserChannels(77, activeOnly: true);
+        Assert.Single(activeOnly);
+        Assert.Equal(-100222, activeOnly[0].ChannelId);
+
+        Assert.True(svc.RemoveUserChannel(77, -100111));
+        Assert.Single(svc.GetUserChannels(77));
+    }
+
+    [Fact]
+    public void TrackedPack_EditFields_AndHistoryOrdering()
+    {
+        var svc = new UserSettingsService(NullLogger<UserSettingsService>.Instance, _dbPath);
+        var packId = svc.UpsertStickerPack(new TrackedStickerPack
+        {
+            OwnerUserId = 55,
+            ShortName = "edit_pack",
+            Title = "Edit Pack",
+            CreatedDate = new DateTime(2026, 1, 10),
+            ChannelId = -100111,
+            ChannelMessageId = 10
+        });
+
+        var newDate = new DateTime(2025, 11, 25);
+        svc.UpdatePackCreatedDate(packId, newDate);
+        svc.UpdatePackChannelBinding(packId, -100222, 42);
+        svc.UpdatePackScheduleSettings(packId, StatsUpdateInterval.CustomHours, 12, new DateTime(2026, 12, 27, 8, 0, 0, DateTimeKind.Utc));
+
+        var updated = svc.GetTrackedPackById(packId)!;
+        Assert.Equal(newDate, updated.CreatedDate.Date);
+        Assert.Equal(-100222, updated.ChannelId);
+        Assert.Equal(42, updated.ChannelMessageId);
+        Assert.Equal(StatsUpdateInterval.CustomHours, updated.UpdateInterval);
+        Assert.Equal(12, updated.CustomIntervalHours);
+
+        var t0 = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+        svc.RecordStatsHistory(packId, 100, 10, 1, 0, 0, 0, t0);
+        svc.RecordStatsHistory(packId, 250, 20, 2, 150, 10, 1, t0.AddDays(5));
+        svc.RecordStatsHistory(packId, 400, 35, 2, 150, 15, 0, t0.AddDays(10));
+
+        var latestTwo = svc.GetPackStatsHistory(packId, limit: 2);
+        Assert.Equal(2, latestTwo.Count);
+        Assert.Equal(250, latestTwo[0].Used);
+        Assert.Equal(400, latestTwo[1].Used);
+    }
 }

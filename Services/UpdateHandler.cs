@@ -141,6 +141,12 @@ public class UpdateHandler
                 return;
             }
 
+            if (text.StartsWith("/packhistory"))
+            {
+                if (userId > 0) await _packManager.HandlePackHistoryCommandAsync(message, cancellationToken);
+                return;
+            }
+
             if (text.StartsWith("/settings"))
             {
                 if (userId > 0)
@@ -153,15 +159,26 @@ public class UpdateHandler
             if (text.StartsWith("/cancel"))
             {
                 var userQueue = userId > 0 && _userQueues.TryGetValue(userId, out var q) ? q : null;
-                var cancelled = userQueue != null && userQueue.CancelActiveAndPending();
+                var queueCancelled = userQueue != null && userQueue.CancelActiveAndPending();
+                var sessionCancelled = userId > 0 && _packManager.CancelActiveSession(userId);
 
-                var responseText = cancelled
-                    ? settings.Language == BotLanguage.UA
+                string responseText;
+                if (queueCancelled && sessionCancelled)
+                    responseText = settings.Language == BotLanguage.UA
+                        ? "✅ Поточну чергу та активну сесію скасовано."
+                        : "✅ Current queue and active session have been cancelled.";
+                else if (queueCancelled)
+                    responseText = settings.Language == BotLanguage.UA
                         ? "✅ Поточну чергу скасовано."
-                        : "✅ Current queue has been cancelled."
-                    : settings.Language == BotLanguage.UA
-                        ? "ℹ️ У вас немає активних завдань для скасування."
-                        : "ℹ️ You have no active tasks to cancel.";
+                        : "✅ Current queue has been cancelled.";
+                else if (sessionCancelled)
+                    responseText = settings.Language == BotLanguage.UA
+                        ? "✅ Активну сесію налаштування стікерпака / статистики скасовано."
+                        : "✅ Active sticker pack / stats session has been cancelled.";
+                else
+                    responseText = settings.Language == BotLanguage.UA
+                        ? "ℹ️ У вас немає активних завдань або сесій для скасування."
+                        : "ℹ️ You have no active tasks or sessions to cancel.";
 
                 await _bot.SendMessage(
                     chatId,

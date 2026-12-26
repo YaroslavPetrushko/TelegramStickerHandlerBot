@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Sticker Pack Statistics & Channel Manager Enhancements**:
+  - **Multi-Channel Support**: Rebuilt `UserChannels` schema with composite `PRIMARY KEY (UserId, ChannelId)` (automatic transactional SQLite migration), added `GetUserChannels` / `RemoveUserChannel`, channel selection in `/addpack` when multiple channels are active, and a **Channels** management screen inside `/packs`.
+  - **Edit Existing Pack Settings**: Added **Edit Settings** menu on the `/packs` Action Card to update reminder frequency (`Monthly` / `Daily` / `Every 12h` / `Custom hours` / `Manual`), creation date, linked channel post ID (or create a new post), and linked channel (when multiple channels exist) without deleting the pack.
+  - **Stats History & Trend Reports**: Added `GetPackStatsHistory`, `StickerStatsFormatter.BuildSparkline`, `ComputePeriodDelta`, and `FormatHistoryReport` with 7-day/30-day growth deltas, Unicode trend sparklines, and recent snapshots accessible via the Action Card or `/packhistory`.
+  - **Session Cancellation & 2-Step `/setstats`**: `/cancel` now aborts active `/addpack`, pack-edit, and 2-step `/setstats <short_name>` sessions alongside queued media jobs. Also fixed legacy Markdown backticks on `/addpack` Step 1 invalid-pack error.
 - **Image Upscale & Restoration Mode (`/upscale`)**:
   - Dedicated mode isolated from Sticker Mode (`BotWorkMode.Sticker` / `BotWorkMode.Upscale`) with persisted settings (`UpscaleScale`: `1x`/`2x`, `UpscaleModel`: `Photo`/`ArtAnime`, `UpscaleDenoise`: `Off`/`Low`/`Medium`/`High`, `UpscaleSharpen`: `Off`/`Subtle`/`Strong`, `UpscaleFormat`: `Png`/`Webp`) and automatic SQLite `ALTER TABLE` migrations.
   - Added `UpscalerBootstrapper` (`tools/realesrgan/win-x64/`) + standalone `scripts/ensure-upscaler.ps1` for portable `realesrgan-ncnn-vulkan` (`v0.2.5.0`) auto-download, with safe Zip extraction and manifest tracking.

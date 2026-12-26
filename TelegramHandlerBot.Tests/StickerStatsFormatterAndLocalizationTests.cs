@@ -82,4 +82,67 @@ public class StickerStatsFormatterAndLocalizationTests
             }
         }
     }
+
+    [Fact]
+    public void BuildSparkline_MapsSeriesAndFlatValues()
+    {
+        Assert.Equal(string.Empty, StickerStatsFormatter.BuildSparkline([100]));
+        Assert.Equal("▄▄▄", StickerStatsFormatter.BuildSparkline([50, 50, 50]));
+        Assert.Equal("▁▅█", StickerStatsFormatter.BuildSparkline([0, 50, 100]));
+    }
+
+    [Fact]
+    public void ComputePeriodDelta_ComputesWeeklyAndMonthlyWindows()
+    {
+        var now = new DateTime(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+        var history = new List<StickerPackStatsHistory>
+        {
+            new() { RecordedUtc = now.AddDays(-35), Used = 100, Installed = 10, Deleted = 1 },
+            new() { RecordedUtc = now.AddDays(-10), Used = 200, Installed = 25, Deleted = 2 },
+            new() { RecordedUtc = now.AddDays(-2), Used = 260, Installed = 30, Deleted = 2 },
+            new() { RecordedUtc = now, Used = 350, Installed = 40, Deleted = 4 }
+        };
+
+        var weekly = StickerStatsFormatter.ComputePeriodDelta(history, now, TimeSpan.FromDays(7));
+        Assert.NotNull(weekly);
+        Assert.Equal(150, weekly!.UsedDelta);
+        Assert.Equal(15, weekly.InstalledDelta);
+        Assert.Equal(2, weekly.DeletedDelta);
+
+        var monthly = StickerStatsFormatter.ComputePeriodDelta(history, now, TimeSpan.FromDays(30));
+        Assert.NotNull(monthly);
+        Assert.Equal(250, monthly!.UsedDelta);
+        Assert.Equal(30, monthly.InstalledDelta);
+        Assert.Equal(3, monthly.DeletedDelta);
+    }
+
+    [Fact]
+    public void FormatHistoryReport_ProducesValidHtml_InBothLanguages()
+    {
+        var now = new DateTime(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+        var pack = new TrackedStickerPack
+        {
+            ShortName = "chibi_pack",
+            Title = "Chibi <Test> & Co",
+            AllTimeUsed = 350,
+            AllTimeInstalled = 40,
+            AllTimeDeleted = 4
+        };
+
+        var history = new List<StickerPackStatsHistory>
+        {
+            new() { RecordedUtc = now.AddDays(-10), Used = 200, Installed = 25, Deleted = 2, DiffUsed = 50 },
+            new() { RecordedUtc = now, Used = 350, Installed = 40, Deleted = 4, DiffUsed = 150 }
+        };
+
+        foreach (var lang in Enum.GetValues<BotLanguage>())
+        {
+            var fullHtml = StickerStatsFormatter.FormatHistoryReport(pack, history, lang, now);
+            Assert.Null(Record.Exception(() => XElement.Parse($"<root>{fullHtml}</root>")));
+            Assert.Contains("▁█", fullHtml);
+
+            var shortHtml = StickerStatsFormatter.FormatHistoryReport(pack, [history[0]], lang, now);
+            Assert.Null(Record.Exception(() => XElement.Parse($"<root>{shortHtml}</root>")));
+        }
+    }
 }
