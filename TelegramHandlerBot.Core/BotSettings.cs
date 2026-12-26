@@ -14,4 +14,5 @@ public class BotSettings
     public bool AutoUpdateFFmpeg { get; set; } = true;
     public int FFmpegUpdateCheckHours { get; set; } = 24;
     public string ToolsDirectory { get; set; } = string.Empty;
+    public bool? DevProcessingSummary { get; set; }
 }

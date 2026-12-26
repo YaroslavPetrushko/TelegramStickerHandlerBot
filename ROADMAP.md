@@ -39,7 +39,7 @@ This roadmap outlines planned features, technical improvements, and architectura
 - [ ] **Sticker pack creation / direct upload helper**: Explore Bot API `createNewStickerSet` / `addStickerToSet` to let users build packs directly inside the bot without switching to `@Stickers`.
 
 ### 🛠 Developer Experience & Diagnostics
-- [ ] **Dev Mode Processing Summary (Debug Diagnostics)**: In `Development` / `DEBUG` builds (or via a `BotSettings.DevProcessingSummary` config toggle), send a compact summary message alongside each processed media/sticker listing input format, output format + size/dimensions, and active settings (e.g. `Input: MP4 | Output: Video Sticker (WebM, 241 KB, 410×512) | Effects: Crossfade | AR: 4:5 | Compression: Adaptive 3s 1x`). Because Telegram's `SendSticker` does not support captions, attach as a short reply message (or document caption for PNG/GIF).
+- [x] **Dev Mode Processing Summary (Debug Diagnostics)**: In `Development` / `DEBUG` builds (or via a `BotSettings.DevProcessingSummary` config toggle), send a compact summary message alongside each processed media/sticker listing input format, output format + size/dimensions, and active settings (e.g. `Input: MP4 | Output: Video Sticker (WebM, 241 KB, 410×512) | Effects: Crossfade | AR: 4:5 | Compression: Adaptive 3s 1x`). Attached directly as a document caption for PNG/GIF, or as a short reply message for stickers.
 
 ### 🔍 Image Upscale & Restoration Mode (Separate Mode)
 - [ ] **Dedicated `/upscale` mode & settings submenu** (isolated from Sticker Mode):

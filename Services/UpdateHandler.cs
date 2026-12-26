@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
@@ -23,6 +25,7 @@ public class UpdateHandler
     private readonly ConcurrentDictionary<long, UserMediaQueue> _userQueues = new();
     private readonly UserSettingsService _userSettingsService;
     private readonly StickerPackManagerService _packManager;
+    private readonly IHostEnvironment _hostEnvironment;
 
     public UpdateHandler(
         ITelegramBotClient bot,
@@ -30,6 +33,7 @@ public class UpdateHandler
         UserSettingsService userSettingsService,
         StickerPackManagerService packManager,
         IOptions<BotSettings> botSettings,
+        IHostEnvironment hostEnvironment,
         ILogger<UpdateHandler> logger)
     {
         _bot = bot;
@@ -37,6 +41,7 @@ public class UpdateHandler
         _userSettingsService = userSettingsService;
         _packManager = packManager;
         _botSettings = botSettings.Value;
+        _hostEnvironment = hostEnvironment;
         _logger = logger;
 
         var maxEncodes = _botSettings.MaxConcurrentEncodes > 0 ? _botSettings.MaxConcurrentEncodes : 2;
@@ -440,6 +445,38 @@ public class UpdateHandler
             );
     }
 
+    private bool ShouldSendDevSummary()
+    {
+#if DEBUG
+        const bool isDebugBuild = true;
+#else
+        const bool isDebugBuild = false;
+#endif
+        return ProcessingSummaryFormatter.ShouldSendSummary(
+            _botSettings.DevProcessingSummary,
+            isDebugBuild,
+            _hostEnvironment.IsDevelopment());
+    }
+
+    private async Task SendDevSummaryReplyAsync(long chatId, int replyToMessageId, string devSummaryHtml,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _bot.SendMessage(
+                chatId,
+                devSummaryHtml,
+                ParseMode.Html,
+                replyParameters: new ReplyParameters { MessageId = replyToMessageId },
+                cancellationToken: cancellationToken
+            );
+        }
+        catch (Exception devEx)
+        {
+            _logger.LogWarning(devEx, "Failed to send dev processing summary for chat {ChatId}.", chatId);
+        }
+    }
+
     private async Task ProcessMediaToStickerAsync(
         long chatId,
         long userId,
@@ -509,6 +546,7 @@ public class UpdateHandler
             await _ffmpegSemaphore.WaitAsync(cancellationToken);
             _logger.LogInformation("Chat {ChatId} acquired FFmpeg slot. Starting encode.", chatId);
 
+            var encodeStopwatch = Stopwatch.StartNew();
             try
             {
                 if (outputStaticWebp)
@@ -585,6 +623,8 @@ public class UpdateHandler
                         settings.ChromaTolerance,
                         settings.AspectRatio);
                 }
+
+                encodeStopwatch.Stop();
             }
             finally
             {
@@ -593,17 +633,78 @@ public class UpdateHandler
                 _logger.LogInformation("Chat {ChatId} released FFmpeg slot.", chatId);
             }
 
+            string? devSummaryHtml = null;
+            if (ShouldSendDevSummary())
+            {
+                var inputBytes = File.Exists(tempInputPath) ? new FileInfo(tempInputPath).Length : 0L;
+                string outputLabel;
+                string primaryPath;
+                string? secondaryPath = null;
+
+                if (outputStaticWebp && needSticker && needPngDoc)
+                {
+                    outputLabel = "Sticker (WebP) + PNG";
+                    primaryPath = tempOutputPath;
+                    secondaryPath = tempPngOutputPath!;
+                }
+                else if (outputStaticWebp && needPngDoc)
+                {
+                    outputLabel = "PNG File";
+                    primaryPath = tempPngOutputPath!;
+                }
+                else if (outputStaticWebp)
+                {
+                    outputLabel = "Sticker (WebP)";
+                    primaryPath = tempOutputPath;
+                }
+                else if (outputGif)
+                {
+                    outputLabel = "GIF";
+                    primaryPath = tempOutputPath;
+                }
+                else
+                {
+                    outputLabel = "Video Sticker (WebM)";
+                    primaryPath = tempOutputPath;
+                }
+
+                var primaryBytes = File.Exists(primaryPath) ? new FileInfo(primaryPath).Length : 0L;
+                long? secondaryBytes = secondaryPath != null && File.Exists(secondaryPath)
+                    ? new FileInfo(secondaryPath).Length
+                    : null;
+                var dims = await _ffmpegService.GetMediaDimensionsAsync(primaryPath, cancellationToken);
+
+                devSummaryHtml = ProcessingSummaryFormatter.FormatHtml(new ProcessingSummaryInfo(
+                    extension,
+                    isPhoto,
+                    outputLabel,
+                    inputBytes,
+                    primaryBytes,
+                    secondaryBytes,
+                    dims?.Width,
+                    dims?.Height,
+                    encodeStopwatch.Elapsed,
+                    settings,
+                    outputStaticWebp,
+                    outputGif));
+            }
+
             if (outputStaticWebp)
             {
                 if (needSticker)
                 {
                     using var outputFs = new FileStream(tempOutputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                    await _bot.SendSticker(
+                    var sentSticker = await _bot.SendSticker(
                         chatId,
                         InputFile.FromStream(outputFs, "sticker.webp"),
                         new ReplyParameters { MessageId = messageId },
                         cancellationToken: cancellationToken
                     );
+
+                    if (devSummaryHtml != null && !needPngDoc)
+                    {
+                        await SendDevSummaryReplyAsync(chatId, sentSticker.Id, devSummaryHtml, cancellationToken);
+                    }
                 }
 
                 if (needPngDoc)
@@ -612,6 +713,8 @@ public class UpdateHandler
                     await _bot.SendDocument(
                         chatId,
                         InputFile.FromStream(docFs, "sticker.png"),
+                        caption: devSummaryHtml,
+                        parseMode: devSummaryHtml != null ? ParseMode.Html : ParseMode.None,
                         replyParameters: new ReplyParameters { MessageId = messageId },
                         cancellationToken: cancellationToken
                     );
@@ -623,6 +726,8 @@ public class UpdateHandler
                 await _bot.SendDocument(
                     chatId,
                     InputFile.FromStream(outputFs, outputFileName),
+                    caption: devSummaryHtml,
+                    parseMode: devSummaryHtml != null ? ParseMode.Html : ParseMode.None,
                     replyParameters: new ReplyParameters { MessageId = messageId },
                     disableContentTypeDetection: true,
                     cancellationToken: cancellationToken
@@ -632,12 +737,17 @@ public class UpdateHandler
             {
                 // Send WebM as sticker
                 using var outputFs = new FileStream(tempOutputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                await _bot.SendSticker(
+                var sentSticker = await _bot.SendSticker(
                     chatId,
                     InputFile.FromStream(outputFs, outputFileName),
                     new ReplyParameters { MessageId = messageId },
                     cancellationToken: cancellationToken
                 );
+
+                if (devSummaryHtml != null)
+                {
+                    await SendDevSummaryReplyAsync(chatId, sentSticker.Id, devSummaryHtml, cancellationToken);
+                }
             }
 
             _logger.LogInformation("Sticker was sent back in {OutputExtension} format to chat {ChatId}, message {MessageId}",

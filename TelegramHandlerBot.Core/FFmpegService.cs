@@ -210,6 +210,66 @@ public class FFmpegService
         return "";
     }
 
+    public async Task<(int Width, int Height)?> GetMediaDimensionsAsync(string mediaPath, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath))
+            return null;
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = GetFfprobePath(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        foreach (var arg in new[]
+        {
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width,height",
+            "-of", "csv=p=0",
+            mediaPath
+        })
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        try
+        {
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+
+            var readOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await WaitForProcessWithCancellationAsync(process, cancellationToken, TimeSpan.FromSeconds(Math.Min(15, _processTimeoutSeconds)));
+            var output = (await readOutputTask).Trim();
+
+            if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
+            {
+                var line = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0];
+                var parts = line.Split(',');
+                if (parts.Length >= 2 &&
+                    int.TryParse(parts[0].Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int width) &&
+                    int.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int height) &&
+                    width > 0 && height > 0)
+                {
+                    return (width, height);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to probe dimensions of {MediaPath} using ffprobe.", mediaPath);
+        }
+
+        return null;
+    }
+
     private sealed record VideoProbeInfo(string Codec, string PixFmt, double Duration, double Fps, bool HasAlpha);
 
     private static string? BuildColorkeyFilter(GifBackground bg, ChromaKeyTolerance tolerance)

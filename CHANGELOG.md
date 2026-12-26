@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Dev Mode Processing Summary (Debug Diagnostics)**:
+  - Added `ProcessingSummaryFormatter` (`TelegramHandlerBot.Core`) and nullable `BotSettings.DevProcessingSummary` override (auto-enabled in `#if DEBUG` builds or `IHostEnvironment.IsDevelopment()`, disabled in Release + Production).
+  - Added `FFmpegService.GetMediaDimensionsAsync` (`ffprobe`) and encode timing (`Stopwatch`) to report input/output format, file sizes, final resolution, and active settings.
+  - Attached directly as `caption` (`ParseMode.Html`) on `PNG`/`GIF` documents, or sent as a compact non-fatal reply message right after `.webp`/`.webm` stickers.
 - **Aspect Ratio Center-Crop Presets**:
   - Added `AspectRatioPreset` (`Original`, `1:1`, desktop `16:9` / `4:3` / `3:2`, mobile `9:16` / `3:4` / `4:5`) in `/settings` → **Aspect Ratio (Crop)**, persisted in SQLite (`AspectRatio` column + `ALTER TABLE` migration).
   - Center-crops incoming photos, videos, and GIFs with even dimensions (`round(.../2)*2`) and zero transparent padding (opaque videos remain `yuv420p`).

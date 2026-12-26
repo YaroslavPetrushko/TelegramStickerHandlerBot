@@ -502,4 +502,22 @@ public sealed class FFmpegServiceIntegrationTests : IDisposable
         Assert.Equal(360, height);
         Assert.True(new FileInfo(outputGif).Length <= 2 * 1024 * 1024);
     }
+
+    [Fact]
+    public async Task GetMediaDimensionsAsync_ReturnsExactDimensions_AndNullForMissingFile()
+    {
+        var inputPng = Path.Combine(_tempDir, "dims_src.png");
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=410x512:d=1",
+            "-frames:v", "1",
+            inputPng);
+
+        var dims = await _service.GetMediaDimensionsAsync(inputPng, CancellationToken.None);
+        Assert.Equal((410, 512), dims);
+
+        var missing = await _service.GetMediaDimensionsAsync(Path.Combine(_tempDir, "does_not_exist.png"), CancellationToken.None);
+        Assert.Null(missing);
+    }
 }
