@@ -17,6 +17,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added `StaticWebpSquare1x1` setting (`pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`) to center static WebP stickers on a uniform `512×512` transparent square canvas (scaling tight-cropped content to `500px` when both Auto-trim and 1:1 are enabled).
   - Added `WebpDelivery` (`Sticker` / `Document` / `Both`) setting: delivers static `.webp` stickers (`sticker.webp`), lossless RGBA `.png` documents (`sticker.png`, avoiding Telegram's automatic `.webp`-document-to-sticker promotion), or both (reusing the filtered PNG for single-pass filter execution).
   - Added SQLite columns and `ALTER TABLE` migrations for `StaticWebpAutoTrim`, `StaticWebpSquare1x1`, and `WebpDelivery`, plus localized UA/ENG toggles inside `/settings` → **Image Format (WebM/WebP)**.
+- **Code Quality, Architecture & Testing**:
+  - Extracted **`TelegramHandlerBot.Core`** (`net10.0` class library) containing domain models, `UserSettingsService` (upgraded to `.NET 10` `Lock` + injectable `customDbPath`), `UserMediaQueue` (`Lock`), `Localization` (`FrozenDictionary`), `StickerStatsParser`, `StickerStatsFormatter`, `FFmpegService`, and `FFmpegBootstrapper`.
+  - Added **`TelegramHandlerBot.Tests`** (`xUnit`, `net10.0`) covering parser layouts, formatter/HTML template XML validation, SQLite CRUD/`ON DELETE CASCADE`/clone isolation, `UserMediaQueue` FIFO/limits/cancellation, and `FFmpegService` integration tests verified with `ffprobe`.
+- **Shared FFmpeg Auto-Bootstrapper (`FFmpegBootstrapper` & `scripts/ensure-ffmpeg.ps1`)**:
+  - Switched from three ~212 MB static `.exe` binaries duplicated across `tools/`, `bin/Debug/`, and `bin/Release/` (~1.71 GB total) to a single shared `GyanD/codexffmpeg` **`full_build-shared`** installation in `tools/ffmpeg/win-x64/` (234.78 MB, ~87% smaller, without unused `ffplay.exe`, zero codec/filter loss).
+  - Added startup auto-download/update check (`AutoUpdateFFmpeg`, `FFmpegUpdateCheckHours`, `ToolsDirectory` in `BotSettings`) tracked via `ffmpeg-manifest.json`, plus standalone `scripts/ensure-ffmpeg.ps1` (`-Force`, `-CheckOnly`).
+
+### Changed
+- Migrated all Telegram formatted messages from legacy `ParseMode.Markdown` to **`ParseMode.Html`** with unified `StickerStatsFormatter.EscapeHtml(...)` and properly escaped HTML entities (`&amp;`, `&lt;`, `&gt;`).
+- Removed `<Content Include="tools\ffmpeg\win-x64\**\*.*">` copy rule from `TelegramHandlerBot.csproj` so `bin/Debug` and `bin/Release` share one tools folder.
 
 ---
 

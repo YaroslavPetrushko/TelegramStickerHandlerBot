@@ -32,7 +32,7 @@ public static class StickerStatsFormatter
         return "+0";
     }
 
-    public static string EscapeMarkdown(string? text)
+    public static string EscapeHtml(string? text)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -40,37 +40,22 @@ public static class StickerStatsFormatter
         }
 
         return text
-            .Replace("_", "\\_")
-            .Replace("*", "\\*")
-            .Replace("`", "\\`")
-            .Replace("[", "\\[");
-    }
-
-    public static string EscapeMarkdownLinkTitle(string? text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return string.Empty;
-        }
-
-        return text
-            .Replace("[", "(")
-            .Replace("]", ")")
-            .Replace("_", "\\_")
-            .Replace("*", "\\*")
-            .Replace("`", "\\`");
+            .Replace("&", "&amp;")
+            .Replace("<", "&lt;")
+            .Replace(">", "&gt;")
+            .Replace("\"", "&quot;");
     }
 
     public static string FormatMessage(TrackedStickerPack pack, bool includeDeletedChartEmoji = false)
     {
         var title = string.IsNullOrWhiteSpace(pack.Title) ? pack.ShortName : pack.Title;
-        var safeTitle = EscapeMarkdownLinkTitle(title);
-        var packLink = $"https://t.me/addstickers/{pack.ShortName}";
+        var safeTitle = EscapeHtml(title);
+        var packLink = $"https://t.me/addstickers/{Uri.EscapeDataString(pack.ShortName)}";
 
         return
-            $"Stickerpack: [{safeTitle}]({packLink})\n" +
+            $"Stickerpack: <a href=\"{packLink}\">{safeTitle}</a>\n" +
             $"Created - {pack.CreatedDate:dd.MM.yyyy}\n\n" +
-            $"*Last stats*\n" +
+            $"<b>Last stats</b>\n" +
             $"All time used: {FormatNumber(pack.AllTimeUsed)} ({FormatDiff(pack.DiffUsed, includeChartEmoji: true)})\n" +
             $"All time installed: {FormatNumber(pack.AllTimeInstalled)} ({FormatDiff(pack.DiffInstalled, includeChartEmoji: true)})\n" +
             $"All time deleted: {FormatNumber(pack.AllTimeDeleted)} ({FormatDiff(pack.DiffDeleted, includeChartEmoji: includeDeletedChartEmoji)})";

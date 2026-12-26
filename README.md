@@ -92,24 +92,16 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 ## 📁 Project Structure
 
 ```
-├── Program.cs                  # Application bootstrap, DI, and Host configuration
-├── TelegramHandlerBot.csproj   # Project file listing target framework and NuGet packages
-├── appsettings.json            # Bot settings (Token, Username, AdminId, Limits)
-├── usersettings.db             # Local SQLite database persisting user settings and stats
-└── Services/
-    ├── BotBackgroundService.cs         # IHostedService running update loop and temp file cleanup
-    ├── BotSettings.cs                  # Strongly typed representation of appsettings.json
-    ├── FFmpegService.cs                # FFmpeg/FFprobe execution, filters, and compression algorithms
-    ├── Localization.cs                 # UA and ENG localized strings dictionary
-    ├── StickerPackManagerService.cs    # Stickerpack setup wizard, forward handler, and post synchronizer
-    ├── StickerPackModels.cs            # Domain models and enums for channels and sticker pack stats
-    ├── StickerStatsFormatter.cs        # Format channel post messages with numbers and deltas
-    ├── StickerStatsParser.cs           # Parse @Stickers reports and channel post references
-    ├── StickerStatsSchedulerService.cs # Background hosted service sending scheduled reminders
-    ├── UpdateHandler.cs                # Orchestrator routing messages, commands, and callback queries
-    ├── UserMediaQueue.cs               # Thread-safe per-user sequential processing queue
-    ├── UserSettings.cs                 # Domain models and enums (Compression, Corners, Language)
-    └── UserSettingsService.cs          # SQLite data access layer and schema migration
+├── TelegramHandlerBot.sln           # Solution referencing host, Core, and Tests
+├── Program.cs                       # Application bootstrap, DI, FFmpeg bootstrapper, and Host configuration
+├── TelegramHandlerBot.csproj        # Worker Service host project file
+├── appsettings.json                 # Bot settings (Token, Username, AdminId, Limits, FFmpeg options)
+├── scripts/
+│   └── ensure-ffmpeg.ps1            # Standalone CLI downloader/updater for shared FFmpeg binaries
+├── tools/ffmpeg/win-x64/            # Single shared FFmpeg full_build-shared folder (auto-managed)
+├── Services/                        # Host layer (UpdateHandler, BotBackgroundService, PackManager, Scheduler)
+├── TelegramHandlerBot.Core/         # Core class library (FFmpegService, FFmpegBootstrapper, SQLite, Parser, Formatter, Localization, Queue)
+└── TelegramHandlerBot.Tests/        # xUnit unit & FFmpeg integration test suite
 ```
 
 ---
@@ -118,7 +110,12 @@ It uses **FFmpeg** under the hood for hardware/software video filtering and enco
 
 ### 1. Prerequisites
 - Install [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
-- Ensure **FFmpeg** and **FFprobe** are available in your system `PATH` or specify custom paths in `appsettings.json`.
+- **FFmpeg & FFprobe**: On Windows x64, binaries (`full_build-shared`, without `ffplay.exe`) are automatically downloaded and updated into the single shared folder `tools/ffmpeg/win-x64/` on startup via `FFmpegBootstrapper` (configurable via `AutoUpdateFFmpeg`, `FFmpegUpdateCheckHours`, `ToolsDirectory`). You can also manage or pre-fetch them manually:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\ensure-ffmpeg.ps1
+  powershell -ExecutionPolicy Bypass -File .\scripts\ensure-ffmpeg.ps1 -CheckOnly
+  ```
+  On Linux/macOS, ensure `ffmpeg` and `ffprobe` are available in `PATH` or set `FFmpegPath`/`FFprobePath` in `appsettings.json`.
 
 ### 2. Configuration
 Create or edit `appsettings.json` in the root of the project:

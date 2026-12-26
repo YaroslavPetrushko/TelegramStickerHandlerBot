@@ -18,7 +18,11 @@ public class FFmpegService
 
         _processTimeoutSeconds = settings?.ProcessTimeoutSeconds > 0 ? settings.ProcessTimeoutSeconds : 60;
 
-        // 1. Resolve ffmpeg.exe
+        var sharedDir = FFmpegBootstrapper.ResolveSharedToolsDirectory(settings);
+        var ffmpegExeName = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
+        var ffprobeExeName = OperatingSystem.IsWindows() ? "ffprobe.exe" : "ffprobe";
+
+        // 1. Resolve ffmpeg
         string? ffmpegExe = null;
         if (!string.IsNullOrWhiteSpace(settings?.FFmpegPath) && File.Exists(settings.FFmpegPath))
         {
@@ -28,10 +32,11 @@ public class FFmpegService
         {
             var candidatePaths = new[]
             {
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "bin", "ffmpeg.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "ffmpeg.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools", "ffmpeg", "win-x64", "ffmpeg.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg.exe")
+                Path.Combine(sharedDir, ffmpegExeName),
+                Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", FFmpegBootstrapper.GetPlatformFolder(), ffmpegExeName),
+                Path.Combine(AppContext.BaseDirectory, "ffmpeg", "bin", ffmpegExeName),
+                Path.Combine(AppContext.BaseDirectory, "ffmpeg", ffmpegExeName),
+                Path.Combine(AppContext.BaseDirectory, ffmpegExeName)
             };
             ffmpegExe = candidatePaths.FirstOrDefault(File.Exists);
         }
@@ -39,7 +44,7 @@ public class FFmpegService
         if (string.IsNullOrEmpty(ffmpegExe))
         {
             ffmpegExe = "ffmpeg";
-            _logger.LogWarning("ffmpeg.exe could not be found locally in the output directory. Will try to invoke it globally via system PATH.");
+            _logger.LogWarning("{ExeName} could not be found locally. Will try to invoke it globally via system PATH.", ffmpegExeName);
         }
         else
         {
@@ -47,7 +52,7 @@ public class FFmpegService
         }
         _ffmpegPath = ffmpegExe;
 
-        // 2. Resolve ffprobe.exe
+        // 2. Resolve ffprobe
         string? ffprobeExe = null;
         if (!string.IsNullOrWhiteSpace(settings?.FFprobePath) && File.Exists(settings.FFprobePath))
         {
@@ -58,11 +63,12 @@ public class FFmpegService
             var ffmpegDir = Path.GetDirectoryName(_ffmpegPath);
             var candidateProbePaths = new[]
             {
-                !string.IsNullOrEmpty(ffmpegDir) ? Path.Combine(ffmpegDir, "ffprobe.exe") : null,
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "bin", "ffprobe.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg", "ffprobe.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools", "ffmpeg", "win-x64", "ffprobe.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffprobe.exe")
+                !string.IsNullOrEmpty(ffmpegDir) ? Path.Combine(ffmpegDir, ffprobeExeName) : null,
+                Path.Combine(sharedDir, ffprobeExeName),
+                Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", FFmpegBootstrapper.GetPlatformFolder(), ffprobeExeName),
+                Path.Combine(AppContext.BaseDirectory, "ffmpeg", "bin", ffprobeExeName),
+                Path.Combine(AppContext.BaseDirectory, "ffmpeg", ffprobeExeName),
+                Path.Combine(AppContext.BaseDirectory, ffprobeExeName)
             };
             ffprobeExe = candidateProbePaths.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
         }
@@ -70,7 +76,7 @@ public class FFmpegService
         if (string.IsNullOrEmpty(ffprobeExe))
         {
             ffprobeExe = "ffprobe";
-            _logger.LogWarning("ffprobe.exe could not be found locally in the output directory. Will try to invoke it globally via system PATH.");
+            _logger.LogWarning("{ExeName} could not be found locally. Will try to invoke it globally via system PATH.", ffprobeExeName);
         }
         else
         {

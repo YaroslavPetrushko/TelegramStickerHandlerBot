@@ -21,6 +21,7 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
 });
 
 // Register FFmpeg, Settings, and Update handling services
+builder.Services.AddSingleton<FFmpegBootstrapper>();
 builder.Services.AddSingleton<FFmpegService>();
 builder.Services.AddSingleton<UserSettingsService>();
 builder.Services.AddSingleton<StickerPackManagerService>();
@@ -31,4 +32,5 @@ builder.Services.AddHostedService<BotBackgroundService>();
 builder.Services.AddHostedService<StickerStatsSchedulerService>();
 
 var host = builder.Build();
+await host.Services.GetRequiredService<FFmpegBootstrapper>().EnsureAvailableAsync();
 await host.RunAsync();

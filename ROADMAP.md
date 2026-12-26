@@ -12,12 +12,14 @@ This roadmap outlines planned features, technical improvements, and architectura
 - [x] **Send as PNG Document option**: Optional toggle (`Sticker` / `PNG File` / `Both`) to return a lossless RGBA `.png` document (since Telegram auto-converts `.webp` documents into stickers) in addition to or instead of the `.webp` sticker message.
 
 ### Code Quality & Automated Testing
-- [ ] **Extract `TelegramHandlerBot.Core` class library**: Separate `FFmpegService`, `StickerStatsParser`, `StickerStatsFormatter`, and domain models from the Telegram host layer.
-- [ ] **Add `TelegramHandlerBot.Tests` (xUnit)**:
-  - Unit tests for `StickerStatsParser` (EN/UA/RU `@Stickers` layouts, manual `/setstats`, channel links, edge cases).
-  - Unit tests for `StickerStatsFormatter` (number spacing, diffs, Markdown escaping).
-  - Integration tests for `FFmpegService` verifying output codec, dimensions (`512px`), `pix_fmt`, duration, and strict byte caps (`<= 256 KB` for `.webm`, `<= 512 KB` for `.webp`) using `ffprobe`.
-- [ ] **Migrate `ParseMode.Markdown` → `ParseMode.Html` (or `MarkdownV2`)**: Replace legacy Markdown formatting with HTML tags (`<b>`, `<i>`, `<code>`, `<a href="...">`) for simpler, rock-solid escaping across all dynamic content.
+- [x] **Extract `TelegramHandlerBot.Core` class library**: Separate `FFmpegService`, `FFmpegBootstrapper`, `StickerStatsParser`, `StickerStatsFormatter`, `Localization`, `UserSettingsService`, `UserMediaQueue`, and domain models from the Telegram host layer.
+- [x] **Add `TelegramHandlerBot.Tests` (xUnit)**:
+  - Unit tests for `StickerStatsParser` (EN/UA `@Stickers` layouts, `TextLink` entities, manual `/setstats`, channel links, edge cases).
+  - Unit tests for `StickerStatsFormatter` and `Localization` (number spacing, diffs, HTML escaping, XML well-formedness across all HTML templates in UA/ENG).
+  - SQLite & queue tests for `UserSettingsService` (persistence, `Clone()` isolation, `ResetSettings`, `ON DELETE CASCADE`, channel deactivation) and `UserMediaQueue` (FIFO, limits, whitelist bypass, cancellation).
+  - Integration tests for `FFmpegService` verifying output codec, dimensions (`512px`), `pix_fmt`, and strict byte caps (`<= 256 KB` for `.webm`, `<= 512 KB` for `.webp`) using `ffprobe`.
+- [x] **Migrate `ParseMode.Markdown` → `ParseMode.Html`**: Replace legacy Markdown formatting with HTML tags (`<b>`, `<i>`, `<code>`, `<a href="...">`) and unified `EscapeHtml(...)` across all messages.
+- [x] **Shared FFmpeg auto-bootstrapper & footprint cleanup**: Switched to official `GyanD/codexffmpeg` `full_build-shared` stored once in `tools/ffmpeg/win-x64` (no `ffplay.exe`, no `bin/` duplication), auto-bootstrapped/updated at startup (`FFmpegBootstrapper`) and via `scripts/ensure-ffmpeg.ps1`.
 
 ---
 

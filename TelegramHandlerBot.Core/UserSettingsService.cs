@@ -10,14 +10,20 @@ public class UserSettingsService
     private readonly string _connectionString;
     private readonly ILogger<UserSettingsService> _logger;
     private readonly Dictionary<long, UserSettings> _settings = new();
-    private readonly object _settingsLock = new();
-    private readonly object _statsLock = new();
-    private readonly object _packsLock = new();
+    private readonly Lock _settingsLock = new();
+    private readonly Lock _statsLock = new();
+    private readonly Lock _packsLock = new();
 
-    public UserSettingsService(ILogger<UserSettingsService> logger)
+    public UserSettingsService(ILogger<UserSettingsService> logger) : this(logger, null)
+    {
+    }
+
+    public UserSettingsService(ILogger<UserSettingsService> logger, string? customDbPath)
     {
         _logger = logger;
-        _dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usersettings.db");
+        _dbPath = !string.IsNullOrWhiteSpace(customDbPath)
+            ? customDbPath
+            : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usersettings.db");
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = _dbPath,

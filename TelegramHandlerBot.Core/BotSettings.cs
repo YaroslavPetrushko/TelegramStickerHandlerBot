@@ -11,4 +11,7 @@ public class BotSettings
     public int ProcessTimeoutSeconds { get; set; } = 60;
     public string FFmpegPath { get; set; } = string.Empty;
     public string FFprobePath { get; set; } = string.Empty;
+    public bool AutoUpdateFFmpeg { get; set; } = true;
+    public int FFmpegUpdateCheckHours { get; set; } = 24;
+    public string ToolsDirectory { get; set; } = string.Empty;
 }

@@ -178,12 +178,12 @@ public class UpdateHandler
                     volumeText = $"{mb:F2} MB";
 
                 var statsText = settings.Language == BotLanguage.UA
-                    ? $"📊 *Загальна статистика бота:*\n\n" +
+                    ? $"📊 <b>Загальна статистика бота:</b>\n\n" +
                       $"• Отримано медіа: {mediaReceived}\n" +
                       $"• Створено стікерів (з медіа): {stickersCreated}\n" +
                       $"• Реформатовано стікерів: {stickersReformatted}\n" +
                       $"• Обсяг оброблених файлів: {volumeText}"
-                    : $"📊 *Global Bot Statistics:*\n\n" +
+                    : $"📊 <b>Global Bot Statistics:</b>\n\n" +
                       $"• Media received: {mediaReceived}\n" +
                       $"• Stickers created (from media): {stickersCreated}\n" +
                       $"• Stickers reformatted: {stickersReformatted}\n" +
@@ -192,7 +192,7 @@ public class UpdateHandler
                 await _bot.SendMessage(
                     chatId,
                     statsText,
-                    ParseMode.Markdown,
+                    ParseMode.Html,
                     new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
                 );
@@ -210,18 +210,18 @@ public class UpdateHandler
                     if (q.IsActive)
                         activeUsers++;
 
-                var statusText = $"🏥 *Bot Status (Health Check)*\n\n" +
-                                 $"• *Status:* Healthy\n" +
-                                 $"• *Active Users in Queue:* {activeUsers}\n" +
-                                 $"• *FFmpeg Semaphore Slots:* {_ffmpegSemaphore.CurrentCount} / {_botSettings.MaxConcurrentEncodes} available\n" +
-                                 $"• *Max User Queue Limit:* {(_botSettings.MaxUserQueueLimit > 0 ? _botSettings.MaxUserQueueLimit : 2)}\n" +
-                                 $"• *Process Timeout:* {(_botSettings.ProcessTimeoutSeconds > 0 ? _botSettings.ProcessTimeoutSeconds : 60)}s\n" +
-                                 $"• *Memory Usage:* {GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB";
+                var statusText = $"🏥 <b>Bot Status (Health Check)</b>\n\n" +
+                                 $"• <b>Status:</b> Healthy\n" +
+                                 $"• <b>Active Users in Queue:</b> {activeUsers}\n" +
+                                 $"• <b>FFmpeg Semaphore Slots:</b> {_ffmpegSemaphore.CurrentCount} / {_botSettings.MaxConcurrentEncodes} available\n" +
+                                 $"• <b>Max User Queue Limit:</b> {(_botSettings.MaxUserQueueLimit > 0 ? _botSettings.MaxUserQueueLimit : 2)}\n" +
+                                 $"• <b>Process Timeout:</b> {(_botSettings.ProcessTimeoutSeconds > 0 ? _botSettings.ProcessTimeoutSeconds : 60)}s\n" +
+                                 $"• <b>Memory Usage:</b> {GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB";
 
                 await _bot.SendMessage(
                     chatId,
                     statusText,
-                    ParseMode.Markdown,
+                    ParseMode.Html,
                     new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
                 );
@@ -251,13 +251,13 @@ public class UpdateHandler
 
                     else
                     {
-                        var listText = "📝 *Whitelisted Users:*\n\n" + string.Join("\n", whitelisted.Select(u =>
-                            $"- `{u.UserId}`" + (string.IsNullOrEmpty(u.Username) ? "" : $" (@{StickerStatsFormatter.EscapeMarkdown(u.Username)})")));
+                        var listText = "📝 <b>Whitelisted Users:</b>\n\n" + string.Join("\n", whitelisted.Select(u =>
+                            $"- <code>{u.UserId}</code>" + (string.IsNullOrEmpty(u.Username) ? "" : $" (@{StickerStatsFormatter.EscapeHtml(u.Username)})")));
 
                         await _bot.SendMessage(
                             chatId,
                             listText,
-                            ParseMode.Markdown,
+                            ParseMode.Html,
                             new ReplyParameters { MessageId = message.Id },
                             cancellationToken: cancellationToken
                         );
@@ -275,11 +275,11 @@ public class UpdateHandler
 
                 if (!targetUserId.HasValue)
                 {
-                    var safeTargetArg = targetArg.Replace("`", "");
+                    var safeTargetArg = StickerStatsFormatter.EscapeHtml(targetArg);
                     await _bot.SendMessage(
                         chatId,
-                        $"❌ Could not resolve target user `{safeTargetArg}`. The user must have messaged the bot first.",
-                        ParseMode.Markdown,
+                        $"❌ Could not resolve target user <code>{safeTargetArg}</code>. The user must have messaged the bot first.",
+                        ParseMode.Html,
                         new ReplyParameters { MessageId = message.Id },
                         cancellationToken: cancellationToken
                     );
@@ -302,8 +302,8 @@ public class UpdateHandler
 
                     await _bot.SendMessage(
                         chatId,
-                        $"ℹ️ User `{targetUserId.Value}` is already in the whitelist.",
-                        ParseMode.Markdown,
+                        $"ℹ️ User <code>{targetUserId.Value}</code> is already in the whitelist.",
+                        ParseMode.Html,
                         replyMarkup: inlineKeyboard,
                         replyParameters: new ReplyParameters { MessageId = message.Id },
                         cancellationToken: cancellationToken
@@ -315,8 +315,8 @@ public class UpdateHandler
 
                     await _bot.SendMessage(
                         chatId,
-                        $"✅ Added user `{targetUserId.Value}` to whitelist.",
-                        ParseMode.Markdown,
+                        $"✅ Added user <code>{targetUserId.Value}</code> to whitelist.",
+                        ParseMode.Html,
                         new ReplyParameters { MessageId = message.Id },
                         cancellationToken: cancellationToken
                     );
@@ -848,7 +848,7 @@ public class UpdateHandler
         await _bot.SendMessage(
             chatId,
             instructions,
-            ParseMode.Markdown,
+            ParseMode.Html,
             cancellationToken: cancellationToken
         );
     }
@@ -926,7 +926,7 @@ public class UpdateHandler
                 await _bot.SendMessage(
                     chatId,
                     Localization.Get("StickerReplyPrompt", settings.Language),
-                    ParseMode.Markdown,
+                    ParseMode.Html,
                     replyParameters: new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
                 );
@@ -940,7 +940,7 @@ public class UpdateHandler
             await _bot.SendMessage(
                 chatId,
                 Localization.Get("StickerNoMediaInReply", settings.Language),
-                ParseMode.Markdown,
+                ParseMode.Html,
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -1242,13 +1242,13 @@ public class UpdateHandler
         var text = Localization.Format(
             "SettingsTitle",
             settings.Language,
-            langValueText,
-            longVideoValueText,
-            cornersValueText,
-            reformatValueText,
-            removeBgValueText,
-            effectValueText,
-            staticFormatValueText);
+            StickerStatsFormatter.EscapeHtml(langValueText),
+            StickerStatsFormatter.EscapeHtml(longVideoValueText),
+            StickerStatsFormatter.EscapeHtml(cornersValueText),
+            StickerStatsFormatter.EscapeHtml(reformatValueText),
+            StickerStatsFormatter.EscapeHtml(removeBgValueText),
+            StickerStatsFormatter.EscapeHtml(effectValueText),
+            StickerStatsFormatter.EscapeHtml(staticFormatValueText));
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
@@ -1299,7 +1299,7 @@ public class UpdateHandler
                 chatId,
                 editMessageId.Value,
                 text,
-                ParseMode.Markdown,
+                ParseMode.Html,
                 keyboard,
                 cancellationToken
             );
@@ -1307,7 +1307,7 @@ public class UpdateHandler
             await _bot.SendMessage(
                 chatId,
                 text,
-                ParseMode.Markdown,
+                ParseMode.Html,
                 replyMarkup: keyboard,
                 replyParameters: replyToMessageId.HasValue ? new ReplyParameters { MessageId = replyToMessageId.Value } : null,
                 cancellationToken: cancellationToken
@@ -1345,7 +1345,7 @@ public class UpdateHandler
         };
 
         var summary = $"{compModeName} {compCatName} {compSpeedName}";
-        var text = Localization.Format("SubCompressionTitle", settings.Language, summary);
+        var text = Localization.Format("SubCompressionTitle", settings.Language, StickerStatsFormatter.EscapeHtml(summary));
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             // Row 1: Category (Duration)
@@ -1392,7 +1392,7 @@ public class UpdateHandler
             chatId,
             messageId,
             text,
-            ParseMode.Markdown,
+            ParseMode.Html,
             keyboard,
             cancellationToken
         );
@@ -1442,7 +1442,7 @@ public class UpdateHandler
             chatId,
             messageId,
             text,
-            ParseMode.Markdown,
+            ParseMode.Html,
             keyboard,
             cancellationToken
         );
@@ -1476,7 +1476,7 @@ public class UpdateHandler
             chatId,
             messageId,
             text,
-            ParseMode.Markdown,
+            ParseMode.Html,
             keyboard,
             cancellationToken
         );
@@ -1510,7 +1510,7 @@ public class UpdateHandler
             chatId,
             messageId,
             text,
-            ParseMode.Markdown,
+            ParseMode.Html,
             keyboard,
             cancellationToken
         );
@@ -1550,7 +1550,7 @@ public class UpdateHandler
             chatId,
             messageId,
             text,
-            ParseMode.Markdown,
+            ParseMode.Html,
             keyboard,
             cancellationToken
         );
@@ -1607,7 +1607,7 @@ public class UpdateHandler
             chatId,
             messageId,
             text,
-            ParseMode.Markdown,
+            ParseMode.Html,
             keyboard,
             cancellationToken
         );
@@ -1675,7 +1675,7 @@ public class UpdateHandler
             chatId,
             messageId,
             text,
-            ParseMode.Markdown,
+            ParseMode.Html,
             keyboard,
             cancellationToken
         );
@@ -1783,8 +1783,8 @@ public class UpdateHandler
                 await _bot.EditMessageText(
                     chatId,
                     messageId,
-                    $"✅ Removed user `{targetUid}` from whitelist.",
-                    ParseMode.Markdown,
+                    $"✅ Removed user <code>{targetUid}</code> from whitelist.",
+                    ParseMode.Html,
                     cancellationToken: cancellationToken
                 );
             }

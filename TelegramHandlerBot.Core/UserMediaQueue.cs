@@ -17,7 +17,7 @@ public class UserMediaQueue
 {
     private readonly Func<QueueItem, CancellationToken, Task> _processor;
     private readonly Action? _onIdle;
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
     private readonly Queue<QueueItem> _queue = new();
     private QueueItem? _currentlyProcessingItem;
     private bool _isWorkerRunning;
