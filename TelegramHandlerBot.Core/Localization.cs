@@ -15,6 +15,7 @@ public static class Localization
         "SubEffectsTitle",
         "SubReformatTitle",
         "SubStaticFormatTitle",
+        "SubVideoFormatTitle",
         "SubLangTitle",
         "SubRemoveBgTitle"
     ];
@@ -89,7 +90,8 @@ public static class Localization
         { "BtnEffects", new() { { BotLanguage.UA, "✨ Ефекти" }, { BotLanguage.ENG, "✨ Effects" } } },
         { "BtnReformat", new() { { BotLanguage.UA, "🩹 Реформатування" }, { BotLanguage.ENG, "🩹 Reformatting" } } },
         { "BtnLanguage", new() { { BotLanguage.UA, "🌐 Мова / Language" }, { BotLanguage.ENG, "🌐 Language / Мова" } } },
-        { "BtnStaticFormat", new() { { BotLanguage.UA, "🖼 Формат зображень (WebM/WebP)" }, { BotLanguage.ENG, "🖼 Image Format (WebM/WebP)" } } },
+        { "BtnVideoFormat", new() { { BotLanguage.UA, "🎞 Формат відео" }, { BotLanguage.ENG, "🎞 Video Format" } } },
+        { "BtnStaticFormat", new() { { BotLanguage.UA, "🖼 Формат фото" }, { BotLanguage.ENG, "🖼 Photo Format" } } },
         { "BtnPacksChannel", new() { { BotLanguage.UA, "📊 Канал та стікерпаки" }, { BotLanguage.ENG, "📊 Channel & Packs" } } },
         { "BtnResetDefaults", new() { { BotLanguage.UA, "🔄 Скинути налаштування" }, { BotLanguage.ENG, "🔄 Reset Settings" } } },
         { "ResetSuccessAlert", new() { { BotLanguage.UA, "✅ Налаштування скинуто до стандартних!" }, { BotLanguage.ENG, "✅ Settings have been reset to defaults!" } } },
@@ -160,6 +162,14 @@ public static class Localization
         { "StaticTagDoc", new() { { BotLanguage.UA, "PNG" }, { BotLanguage.ENG, "PNG" } } },
         { "StaticTagBoth", new() { { BotLanguage.UA, "Стікер+PNG" }, { BotLanguage.ENG, "Sticker+PNG" } } },
 
+        // Submenu: Video Output Format
+        { "SubVideoFormatTitle", new() {
+            { BotLanguage.UA, "🎞 <b>Вихідний формат для відео та GIF</b>\n\nОберіть формат для вхідних відео та анімацій (не впливає на статичні картинки PNG/JPG/WebP):\n\n• <b>WebM стікер:</b> відеостікер VP9 (<code>.webm</code>, до 256 КБ) з розумним стисненням та повним альфа-каналом.\n• <b>GIF (файл):</b> оптимізована 2-прохідна палітра <code>palettegen/paletteuse</code> (до 15 fps). Надсилається файлом без автоконвертації Telegram у MP4, щоб зберегти прозорий шар." },
+            { BotLanguage.ENG, "🎞 <b>Output Format for Video &amp; GIF</b>\n\nChoose output format for videos and animations (does not affect static PNG/JPG/WebP images):\n\n• <b>WebM Sticker:</b> VP9 video sticker (<code>.webm</code>, up to 256 KB) with smart compression and full alpha channel.\n• <b>GIF (file):</b> optimized 2-pass palette GIF (up to 15 fps). Sent as a raw document without Telegram's GIF-to-MP4 conversion so transparency is preserved." }
+        }},
+        { "BtnVidWebm", new() { { BotLanguage.UA, "🎬 WebM стікер" }, { BotLanguage.ENG, "🎬 WebM Sticker" } } },
+        { "BtnVidGif", new() { { BotLanguage.UA, "👾 GIF" }, { BotLanguage.ENG, "👾 GIF" } } },
+
         // Submenu: Language
         { "SubLangTitle", new() {
             { BotLanguage.UA, "🌐 <b>Вибір мови бота / Language selection</b>\n\nВиберіть мову спілкування з ботом:" },
@@ -169,15 +179,25 @@ public static class Localization
         // Background removal
         { "BtnRemoveBg", new() { { BotLanguage.UA, "🧼 Видалення фону" }, { BotLanguage.ENG, "🧼 Remove Background" } } },
         { "SubRemoveBgTitle", new() {
-            { BotLanguage.UA, "🧼 <b>Видалення фону (хромакей)</b>\n\nКоли Telegram конвертує анімації (GIF) з прозорістю, вони втрачають прозорість і отримають чорний або білий фон.\nВиберіть колір фону, який бот має видалити (зробити прозорим) при створенні стікера:" },
-            { BotLanguage.ENG, "🧼 <b>Background Removal (Chroma Key)</b>\n\nWhen Telegram converts transparent GIFs, they lose transparency and get a black or white background.\nSelect which background color the bot should remove (make transparent) when creating the sticker:" }
+            { BotLanguage.UA, "🧼 <b>Видалення фону (хромакей)</b>\n\nОберіть колір фону для видалення (чорний, білий, зелений або синій хромакей) та допуск (tolerance):\n\n• <b>Низька (0.05):</b> тільки точний колір.\n• <b>Середня (0.15):</b> для відео та GIF із легкими артефактами стиснення.\n• <b>Висока (0.28):</b> агресивне видалення для неоднорідного фону." },
+            { BotLanguage.ENG, "🧼 <b>Background Removal (Chroma Key)</b>\n\nChoose a background color preset (black, white, green, or blue screen) and tolerance:\n\n• <b>Low (0.05):</b> exact color match only.\n• <b>Medium (0.15):</b> handles mild compression artifacts.\n• <b>High (0.28):</b> aggressive removal for uneven backgrounds." }
         }},
         { "BtnBgNone", new() { { BotLanguage.UA, "⚪ Ні (зберегти)" }, { BotLanguage.ENG, "⚪ None (keep)" } } },
-        { "BtnBgBlack", new() { { BotLanguage.UA, "⚫ Чорний фон" }, { BotLanguage.ENG, "⚫ Black background" } } },
-        { "BtnBgWhite", new() { { BotLanguage.UA, "⚪ Білий фон" }, { BotLanguage.ENG, "⚪ White background" } } },
+        { "BtnBgBlack", new() { { BotLanguage.UA, "⚫ Чорний" }, { BotLanguage.ENG, "⚫ Black" } } },
+        { "BtnBgWhite", new() { { BotLanguage.UA, "⚪ Білий" }, { BotLanguage.ENG, "⚪ White" } } },
+        { "BtnBgGreen", new() { { BotLanguage.UA, "🟢 Зелений" }, { BotLanguage.ENG, "🟢 Green" } } },
+        { "BtnBgBlue", new() { { BotLanguage.UA, "🔵 Синій" }, { BotLanguage.ENG, "🔵 Blue" } } },
         { "BgNone", new() { { BotLanguage.UA, "Ні" }, { BotLanguage.ENG, "None" } } },
         { "BgBlack", new() { { BotLanguage.UA, "Чорний" }, { BotLanguage.ENG, "Black" } } },
-        { "BgWhite", new() { { BotLanguage.UA, "Білий" }, { BotLanguage.ENG, "White" } } }
+        { "BgWhite", new() { { BotLanguage.UA, "Білий" }, { BotLanguage.ENG, "White" } } },
+        { "BgGreen", new() { { BotLanguage.UA, "Зелений" }, { BotLanguage.ENG, "Green" } } },
+        { "BgBlue", new() { { BotLanguage.UA, "Синій" }, { BotLanguage.ENG, "Blue" } } },
+        { "BtnTolLow", new() { { BotLanguage.UA, "🎯 Низька" }, { BotLanguage.ENG, "🎯 Low" } } },
+        { "BtnTolMed", new() { { BotLanguage.UA, "🎯 Середня" }, { BotLanguage.ENG, "🎯 Medium" } } },
+        { "BtnTolHigh", new() { { BotLanguage.UA, "🎯 Висока" }, { BotLanguage.ENG, "🎯 High" } } },
+        { "TolLow", new() { { BotLanguage.UA, "Низька" }, { BotLanguage.ENG, "Low" } } },
+        { "TolMed", new() { { BotLanguage.UA, "Середня" }, { BotLanguage.ENG, "Medium" } } },
+        { "TolHigh", new() { { BotLanguage.UA, "Висока" }, { BotLanguage.ENG, "High" } } }
         }.ToFrozenDictionary(kvp => kvp.Key, kvp => kvp.Value.ToFrozenDictionary());
 
     public static string Get(string key, BotLanguage lang)

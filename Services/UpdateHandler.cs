@@ -478,10 +478,19 @@ public class UpdateHandler
             Directory.CreateDirectory(tempDir);
 
             var outputStaticWebp = isPhoto && settings.StaticImageAsWebp;
+            var outputGif = !isPhoto && settings.VideoFormat == VideoOutputFormat.Gif;
             var needSticker = !outputStaticWebp || settings.WebpDelivery is StaticWebpDelivery.Sticker or StaticWebpDelivery.Both;
             var needPngDoc = outputStaticWebp && settings.WebpDelivery is StaticWebpDelivery.Document or StaticWebpDelivery.Both;
-            var outputExtension = outputStaticWebp ? ".webp" : ".webm";
-            var outputFileName = outputStaticWebp ? "sticker.webp" : "sticker.webm";
+            var outputExtension = outputStaticWebp
+                ? ".webp"
+                : outputGif
+                    ? ".gif"
+                    : ".webm";
+            var outputFileName = outputStaticWebp
+                ? "sticker.webp"
+                : outputGif
+                    ? "animation.gif"
+                    : "sticker.webm";
 
             tempInputPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{extension}");
             tempOutputPath = Path.Combine(tempDir, $"{Guid.NewGuid()}{outputExtension}");
@@ -513,7 +522,8 @@ public class UpdateHandler
                             settings.RemoveGifBackground,
                             settings.StaticWebpAutoTrim,
                             settings.StaticWebpSquare1x1,
-                            cancellationToken);
+                            cancellationToken,
+                            settings.ChromaTolerance);
                         await _ffmpegService.EncodeStaticWebpFromPngAsync(
                             tempPngOutputPath!,
                             tempOutputPath,
@@ -528,7 +538,8 @@ public class UpdateHandler
                             settings.RemoveGifBackground,
                             settings.StaticWebpAutoTrim,
                             settings.StaticWebpSquare1x1,
-                            cancellationToken);
+                            cancellationToken,
+                            settings.ChromaTolerance);
                     }
                     else
                     {
@@ -539,8 +550,22 @@ public class UpdateHandler
                             settings.RemoveGifBackground,
                             settings.StaticWebpAutoTrim,
                             settings.StaticWebpSquare1x1,
-                            cancellationToken);
+                            cancellationToken,
+                            settings.ChromaTolerance);
                     }
+                }
+                else if (outputGif)
+                {
+                    await _ffmpegService.ConvertToGifAsync(
+                        tempInputPath,
+                        tempOutputPath,
+                        settings.CompressionCategory,
+                        settings.Speed,
+                        settings.Corners,
+                        settings.RemoveGifBackground,
+                        settings.ChromaTolerance,
+                        settings.Effect,
+                        cancellationToken);
                 }
                 else
                 {
@@ -555,7 +580,8 @@ public class UpdateHandler
                         settings.Corners,
                         settings.RemoveGifBackground,
                         settings.Effect,
-                        cancellationToken);
+                        cancellationToken,
+                        settings.ChromaTolerance);
                 }
             }
             finally
@@ -588,6 +614,17 @@ public class UpdateHandler
                         cancellationToken: cancellationToken
                     );
                 }
+            }
+            else if (outputGif)
+            {
+                using var outputFs = new FileStream(tempOutputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                await _bot.SendDocument(
+                    chatId,
+                    InputFile.FromStream(outputFs, outputFileName),
+                    replyParameters: new ReplyParameters { MessageId = messageId },
+                    disableContentTypeDetection: true,
+                    cancellationToken: cancellationToken
+                );
             }
             else
             {
@@ -1196,18 +1233,33 @@ public class UpdateHandler
             _ => "1x"
         };
 
-        var longVideoValueText = $"{compModeName} {compCatName} {compSpeedName}";
+        var longVideoValueText = settings.VideoFormat switch
+        {
+            VideoOutputFormat.Gif => $"GIF · {compCatName} {compSpeedName}",
+            _ => $"{compModeName} {compCatName} {compSpeedName}"
+        };
         var reformatValueText = settings.ReformatStickers
             ? Localization.Get("ReformatEnabled", settings.Language)
             : Localization.Get("ReformatDisabled", settings.Language);
 
-        var removeBgValueText = settings.RemoveGifBackground switch
+        var bgColorText = settings.RemoveGifBackground switch
         {
             GifBackground.None => Localization.Get("BgNone", settings.Language),
             GifBackground.Black => Localization.Get("BgBlack", settings.Language),
             GifBackground.White => Localization.Get("BgWhite", settings.Language),
+            GifBackground.Green => Localization.Get("BgGreen", settings.Language),
+            GifBackground.Blue => Localization.Get("BgBlue", settings.Language),
             _ => "Unknown"
         };
+        var tolText = settings.ChromaTolerance switch
+        {
+            ChromaKeyTolerance.Medium => Localization.Get("TolMed", settings.Language),
+            ChromaKeyTolerance.High => Localization.Get("TolHigh", settings.Language),
+            _ => Localization.Get("TolLow", settings.Language)
+        };
+        var removeBgValueText = settings.RemoveGifBackground == GifBackground.None
+            ? bgColorText
+            : $"{bgColorText} ({tolText})";
 
         var effectValueText = settings.Effect switch
         {
@@ -1275,6 +1327,8 @@ public class UpdateHandler
             },
             new[]
             {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnVideoFormat", settings.Language),
+                    $"set_menu:vidfmt:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnStaticFormat", settings.Language),
                     $"set_menu:staticfmt:{ownerId}")
             },
@@ -1524,9 +1578,11 @@ public class UpdateHandler
         var activeNone = settings.RemoveGifBackground == GifBackground.None ? " ✅" : "";
         var activeBlack = settings.RemoveGifBackground == GifBackground.Black ? " ✅" : "";
         var activeWhite = settings.RemoveGifBackground == GifBackground.White ? " ✅" : "";
+        var activeGreen = settings.RemoveGifBackground == GifBackground.Green ? " ✅" : "";
+        var activeBlue = settings.RemoveGifBackground == GifBackground.Blue ? " ✅" : "";
         var text = Localization.Get("SubRemoveBgTitle", settings.Language);
 
-        var keyboard = new InlineKeyboardMarkup(new[]
+        var rows = new List<InlineKeyboardButton[]>
         {
             new[]
             {
@@ -1539,6 +1595,62 @@ public class UpdateHandler
                     $"{Localization.Get("BtnBgBlack", settings.Language)}{activeBlack}", $"set_val:bg:black:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
                     $"{Localization.Get("BtnBgWhite", settings.Language)}{activeWhite}", $"set_val:bg:white:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnBgGreen", settings.Language)}{activeGreen}", $"set_val:bg:green:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnBgBlue", settings.Language)}{activeBlue}", $"set_val:bg:blue:{ownerId}")
+            }
+        };
+
+        var activeLow = settings.ChromaTolerance == ChromaKeyTolerance.Low ? " ✅" : "";
+        var activeMed = settings.ChromaTolerance == ChromaKeyTolerance.Medium ? " ✅" : "";
+        var activeHigh = settings.ChromaTolerance == ChromaKeyTolerance.High ? " ✅" : "";
+
+        rows.Add(new[]
+        {
+            InlineKeyboardButton.WithCallbackData(
+                $"{Localization.Get("BtnTolLow", settings.Language)}{activeLow}", $"set_val:bgtol:low:{ownerId}"),
+            InlineKeyboardButton.WithCallbackData(
+                $"{Localization.Get("BtnTolMed", settings.Language)}{activeMed}", $"set_val:bgtol:med:{ownerId}"),
+            InlineKeyboardButton.WithCallbackData(
+                $"{Localization.Get("BtnTolHigh", settings.Language)}{activeHigh}", $"set_val:bgtol:high:{ownerId}")
+        });
+
+        rows.Add(new[]
+        {
+            InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+        });
+
+        await SafeEditMessageTextAsync(
+            chatId,
+            messageId,
+            text,
+            ParseMode.Html,
+            new InlineKeyboardMarkup(rows),
+            cancellationToken
+        );
+    }
+
+    private async Task SendVideoFormatSubmenuAsync(long chatId, long userId, int messageId,
+        CancellationToken cancellationToken, long? ownerUserId = null)
+    {
+        var ownerId = ownerUserId ?? userId;
+        var settings = _userSettingsService.GetSettings(ownerId);
+        var activeWebm = settings.VideoFormat == VideoOutputFormat.WebmSticker ? " ✅" : "";
+        var activeGif = settings.VideoFormat == VideoOutputFormat.Gif ? " ✅" : "";
+        var text = Localization.Get("SubVideoFormatTitle", settings.Language);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnVidWebm", settings.Language)}{activeWebm}", $"set_val:vfmt:webm:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(
+                    $"{Localization.Get("BtnVidGif", settings.Language)}{activeGif}", $"set_val:vfmt:gif:{ownerId}")
             },
             new[]
             {
@@ -1857,6 +1969,13 @@ public class UpdateHandler
             return;
         }
 
+        if (data.StartsWith("set_menu:vidfmt"))
+        {
+            await SendVideoFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            return;
+        }
+
         if (data.StartsWith("set_menu:staticfmt"))
         {
             await SendStaticFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
@@ -1943,7 +2062,22 @@ public class UpdateHandler
                         "none" => GifBackground.None,
                         "black" => GifBackground.Black,
                         "white" => GifBackground.White,
+                        "green" => GifBackground.Green,
+                        "blue" => GifBackground.Blue,
                         _ => s.RemoveGifBackground
+                    };
+                else if (category == "bgtol")
+                    s.ChromaTolerance = value switch
+                    {
+                        "med" => ChromaKeyTolerance.Medium,
+                        "high" => ChromaKeyTolerance.High,
+                        _ => ChromaKeyTolerance.Low
+                    };
+                else if (category == "vfmt")
+                    s.VideoFormat = value switch
+                    {
+                        "gif" => VideoOutputFormat.Gif,
+                        _ => VideoOutputFormat.WebmSticker
                     };
                 else if (category == "eff")
                     s.Effect = value switch
@@ -1996,7 +2130,11 @@ public class UpdateHandler
                     await SendLanguageSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
                     break;
                 case "bg":
+                case "bgtol":
                     await SendRemoveBgSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+                    break;
+                case "vfmt":
+                    await SendVideoFormatSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
                     break;
                 case "eff":
                     await SendEffectsSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);

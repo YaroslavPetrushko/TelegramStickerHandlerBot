@@ -210,6 +210,285 @@ public class FFmpegService
         return "";
     }
 
+    private sealed record VideoProbeInfo(string Codec, string PixFmt, double Duration, double Fps, bool HasAlpha);
+
+    private static string? BuildColorkeyFilter(GifBackground bg, ChromaKeyTolerance tolerance)
+    {
+        if (bg == GifBackground.None)
+            return null;
+
+        string color = bg switch
+        {
+            GifBackground.Black => "black",
+            GifBackground.White => "white",
+            GifBackground.Green => "0x00FF00",
+            GifBackground.Blue => "0x0000FF",
+            _ => "black"
+        };
+
+        var (sim, blend) = tolerance switch
+        {
+            ChromaKeyTolerance.Medium => ("0.15", "0.08"),
+            ChromaKeyTolerance.High => ("0.28", "0.12"),
+            _ => ("0.05", "0.05")
+        };
+
+        return $"colorkey={color}:{sim}:{blend}";
+    }
+
+    private async Task<VideoProbeInfo> ProbeVideoInfoAsync(string inputPath, CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = GetFfprobePath(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        foreach (var arg in new[]
+        {
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=codec_name,pix_fmt,avg_frame_rate:stream_tags=alpha_mode:format=duration",
+            "-of", "json",
+            inputPath
+        })
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        string codec = "";
+        string pixFmt = "";
+        double duration = 3.0;
+        double fps = 30.0;
+        bool hasAlpha = false;
+
+        try
+        {
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+
+            var readOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            await WaitForProcessWithCancellationAsync(process, cancellationToken, TimeSpan.FromSeconds(Math.Min(15, _processTimeoutSeconds)));
+            var json = await readOutputTask;
+
+            if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(json))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("streams", out var streams) && streams.GetArrayLength() > 0)
+                {
+                    var stream = streams[0];
+                    if (stream.TryGetProperty("codec_name", out var cEl))
+                        codec = (cEl.GetString() ?? "").Trim().ToLowerInvariant();
+                    if (stream.TryGetProperty("pix_fmt", out var pEl))
+                        pixFmt = (pEl.GetString() ?? "").Trim().ToLowerInvariant();
+
+                    if (stream.TryGetProperty("avg_frame_rate", out var fpsEl) && fpsEl.GetString() is { } rateStr)
+                    {
+                        var parts = rateStr.Split('/');
+                        if (parts.Length == 2 &&
+                            double.TryParse(parts[0], System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double num) &&
+                            double.TryParse(parts[1], System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double den) &&
+                            den > 0)
+                        {
+                            double parsedFps = num / den;
+                            if (parsedFps is >= 1.0 and <= 120.0)
+                                fps = parsedFps;
+                        }
+                    }
+
+                    bool alphaTag = stream.TryGetProperty("tags", out var tags) &&
+                                    tags.TryGetProperty("alpha_mode", out var amEl) &&
+                                    amEl.GetString() == "1";
+
+                    hasAlpha = alphaTag ||
+                               pixFmt.Contains("yuva") ||
+                               pixFmt.Contains("rgba") ||
+                               pixFmt.Contains("bgra") ||
+                               pixFmt.Contains("argb") ||
+                               pixFmt.Contains("abgr") ||
+                               pixFmt.Contains("pal8") ||
+                               pixFmt.Contains("ya8") ||
+                               pixFmt.Contains("gbrap");
+                }
+
+                if (root.TryGetProperty("format", out var fmt) &&
+                    fmt.TryGetProperty("duration", out var durEl) &&
+                    double.TryParse(durEl.GetString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double parsedDur) &&
+                    parsedDur > 0.1)
+                {
+                    duration = parsedDur;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to probe full video metadata for {InputPath} using ffprobe.", inputPath);
+        }
+
+        return new VideoProbeInfo(codec, pixFmt, duration, fps, hasAlpha);
+    }
+
+    private static (double TargetDuration, double OutputDuration, VideoEffect ActiveEffect, double SpeedupFactor) ComputeVideoTiming(
+        double probedDuration,
+        VideoCompressionCategory compressionCategory,
+        VideoSpeed videoSpeed,
+        VideoEffect effect)
+    {
+        double speedupFactor = videoSpeed switch
+        {
+            VideoSpeed.Speed1_5x => 1.5,
+            VideoSpeed.Speed2x => 2.0,
+            _ => 1.0
+        };
+
+        double maxAllowedDuration = compressionCategory == VideoCompressionCategory.UpTo10s ? 10.0 : 3.0;
+        double effectiveDuration = probedDuration / speedupFactor;
+        double targetDuration = Math.Clamp(effectiveDuration, 0.5, maxAllowedDuration);
+
+        VideoEffect activeEffect = effect;
+        if (activeEffect == VideoEffect.Crossfade && targetDuration < 1.0)
+        {
+            activeEffect = VideoEffect.None;
+        }
+        else if (activeEffect == VideoEffect.FreezeFrame && targetDuration < 1.5)
+        {
+            activeEffect = VideoEffect.None;
+        }
+
+        double outputDuration = targetDuration;
+        if (activeEffect == VideoEffect.Crossfade)
+        {
+            outputDuration = targetDuration - (5.0 / 30.0);
+        }
+        else if (activeEffect == VideoEffect.Boomerang)
+        {
+            if (compressionCategory == VideoCompressionCategory.UpTo3s)
+            {
+                outputDuration = targetDuration;
+            }
+            else
+            {
+                double halfDur = Math.Clamp(effectiveDuration, 0.5, 5.0);
+                outputDuration = halfDur * 2.0;
+                targetDuration = outputDuration;
+            }
+        }
+
+        return (targetDuration, outputDuration, activeEffect, speedupFactor);
+    }
+
+    private static string BuildVideoFilterGraph(
+        double speedup,
+        VideoEffect activeEffect,
+        double targetDur,
+        VideoCompressionCategory category,
+        double targetFps,
+        bool needsAlpha,
+        CornerRadius corners,
+        GifBackground removeGifBg,
+        ChromaKeyTolerance chromaTolerance,
+        int maxDimension = 512,
+        bool allowUpscale = true)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var preFilters = new List<string>();
+        string targetPixFmt = needsAlpha ? "yuva420p" : "yuv420p";
+        string scaleFilter = allowUpscale
+            ? $"scale='if(gte(iw,ih),{maxDimension},-2)':'if(gte(iw,ih),-2,{maxDimension})':flags=lanczos"
+            : $"scale='if(gte(iw,ih),trunc(min(iw,{maxDimension})/2)*2,-2)':'if(gte(iw,ih),-2,trunc(min(ih,{maxDimension})/2)*2)':flags=lanczos";
+
+        if (needsAlpha)
+        {
+            preFilters.Add("format=rgba");
+            var keyFilter = BuildColorkeyFilter(removeGifBg, chromaTolerance);
+            if (!string.IsNullOrEmpty(keyFilter))
+                preFilters.Add(keyFilter);
+            preFilters.Add("premultiply=inplace=1");
+            preFilters.Add(scaleFilter);
+            preFilters.Add("unpremultiply=inplace=1");
+            preFilters.Add("format=yuva420p");
+        }
+        else
+        {
+            preFilters.Add(scaleFilter);
+            preFilters.Add("format=yuv420p");
+        }
+
+        if (speedup > 1.01)
+        {
+            preFilters.Add($"setpts={(1.0 / speedup).ToString(culture)}*PTS");
+        }
+
+        preFilters.Add($"fps={targetFps.ToString("0.##", culture)}");
+
+        var postFilters = new List<string>();
+        if (corners == CornerRadius.Circle)
+        {
+            postFilters.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
+        }
+        else if (corners != CornerRadius.None)
+        {
+            int r = (int)corners;
+            // Scale corner radius proportionally when max(W,H) < 512 and clamp to min(W/2, H/2)
+            postFilters.Add($"geq=lum='p(X,Y)':a='st(0,min({r}*max(W,H)/512,min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
+        }
+
+        string preStr = string.Join(",", preFilters);
+        string postStr = postFilters.Count > 0 ? "," + string.Join(",", postFilters) : "";
+
+        switch (activeEffect)
+        {
+            case VideoEffect.Reverse:
+                return $"{preStr},reverse{postStr}";
+
+            case VideoEffect.FreezeFrame:
+            {
+                double freezeActionDur = Math.Max(0.5, targetDur - 1.0);
+                return $"{preStr},trim=0:{freezeActionDur.ToString("F4", culture)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1{postStr}";
+            }
+
+            case VideoEffect.Boomerang:
+            {
+                if (category == VideoCompressionCategory.UpTo3s)
+                {
+                    return $"{preStr},trim=0:{targetDur.ToString("F4", culture)},setpts=0.5*PTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format={targetPixFmt}{postStr}";
+                }
+                else
+                {
+                    double halfDur = targetDur / 2.0;
+                    return $"{preStr},trim=0:{halfDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format={targetPixFmt}{postStr}";
+                }
+            }
+
+            case VideoEffect.Crossfade:
+            {
+                const double transitionDur = 5.0 / 30.0; // 5 frames @ 30 fps (~0.166667s)
+                double offset = targetDur - (2.0 * transitionDur);
+                return $"{preStr},trim=0:{targetDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[main][loop];[main]trim={transitionDur.ToString("F4", culture)}:{targetDur.ToString("F4", culture)},setpts=PTS-STARTPTS[m];[loop]trim=0:{transitionDur.ToString("F4", culture)},setpts=PTS-STARTPTS[l];[m][l]xfade=transition=fade:duration={transitionDur.ToString("F4", culture)}:offset={offset.ToString("F4", culture)},format={targetPixFmt}{postStr}";
+            }
+
+            case VideoEffect.None:
+            default:
+                return string.IsNullOrEmpty(postStr) ? preStr : preStr + postStr;
+        }
+    }
+
+    private static string[] GetAlphaInputDecoderArgs(string codec) => codec switch
+    {
+        "vp9" => ["-c:v", "libvpx-vp9"],
+        "vp8" => ["-c:v", "libvpx"],
+        _ => []
+    };
+
     public async Task ConvertToWebmStickerAsync(
         string inputPath, 
         string outputPath, 
@@ -220,7 +499,8 @@ public class FFmpegService
         CornerRadius corners, 
         GifBackground removeGifBg,
         VideoEffect effect,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low)
     {
         string effectiveInputPath = inputPath;
         string? tempPngPath = null;
@@ -260,90 +540,11 @@ public class FFmpegService
                 }
             }
 
-            // Common filter pipeline builder: ensures original aspect ratio is preserved without empty/extra pixels
-            string BuildFilterGraph(double speedup, VideoEffect activeEffect, double targetDur, VideoCompressionCategory category)
-            {
-                var preFilters = new List<string> { "format=yuva420p" };
-
-                if (removeGifBg == GifBackground.Black)
-                {
-                    preFilters.Add("colorkey=black:0.05:0.05");
-                }
-                else if (removeGifBg == GifBackground.White)
-                {
-                    preFilters.Add("colorkey=white:0.05:0.05");
-                }
-
-                // Preserve original aspect ratio: scale the largest side to 512, keeping the other side even and <= 512
-                preFilters.Add("scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)'");
-
-                if (speedup > 1.01)
-                {
-                    preFilters.Add($"setpts={(1.0 / speedup).ToString(System.Globalization.CultureInfo.InvariantCulture)}*PTS");
-                }
-
-                preFilters.Add("fps=30");
-
-                var postFilters = new List<string>();
-                if (corners == CornerRadius.Circle)
-                {
-                    postFilters.Add("geq=lum='p(X,Y)':a='if(lte(pow(X-W/2,2)/pow(W/2,2)+pow(Y-H/2,2)/pow(H/2,2),1),alpha(X,Y),0)'");
-                }
-                else if (corners != CornerRadius.None)
-                {
-                    int r = (int)corners;
-                    // Clamp corner radius to min(r, min(W/2, H/2)) to prevent geometric distortions
-                    postFilters.Add($"geq=lum='p(X,Y)':a='st(0,min({r},min(W/2,H/2)));if(gt(abs(W/2-X),W/2-ld(0))*gt(abs(H/2-Y),H/2-ld(0)),if(lte(hypot(ld(0)-(W/2-abs(W/2-X)),ld(0)-(H/2-abs(H/2-Y))),ld(0)),alpha(X,Y),0),alpha(X,Y))'");
-                }
-
-                string preStr = string.Join(",", preFilters);
-                string postStr = postFilters.Count > 0 ? "," + string.Join(",", postFilters) : "";
-                var culture = System.Globalization.CultureInfo.InvariantCulture;
-
-                switch (activeEffect)
-                {
-                    case VideoEffect.Reverse:
-                        return $"{preStr},reverse{postStr}";
-
-                    case VideoEffect.FreezeFrame:
-                    {
-                        double freezeActionDur = Math.Max(0.5, targetDur - 1.0);
-                        return $"{preStr},trim=0:{freezeActionDur.ToString("F4", culture)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1{postStr}";
-                    }
-
-                    case VideoEffect.Boomerang:
-                    {
-                        if (category == VideoCompressionCategory.UpTo3s)
-                        {
-                            // Boomerang with auto-speedup: plays entire segment up to 3s at 2x speed forward + backward without trimming
-                            return $"{preStr},trim=0:{targetDur.ToString("F4", culture)},setpts=0.5*PTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format=yuva420p{postStr}";
-                        }
-                        else
-                        {
-                            // Boomerang with full length: normal speed forward + backward up to 10s sticker limit
-                            double halfDur = targetDur / 2.0;
-                            return $"{preStr},trim=0:{halfDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[fwd][to_rev];[to_rev]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format=yuva420p{postStr}";
-                        }
-                    }
-
-                    case VideoEffect.Crossfade:
-                    {
-                        const double transitionDur = 5.0 / 30.0; // 5 frames @ 30 fps (~0.166667s)
-                        double offset = targetDur - (2.0 * transitionDur);
-                        return $"{preStr},trim=0:{targetDur.ToString("F4", culture)},setpts=PTS-STARTPTS,split=2[main][loop];[main]trim={transitionDur.ToString("F4", culture)}:{targetDur.ToString("F4", culture)},setpts=PTS-STARTPTS[m];[loop]trim=0:{transitionDur.ToString("F4", culture)},setpts=PTS-STARTPTS[l];[m][l]xfade=transition=fade:duration={transitionDur.ToString("F4", culture)}:offset={offset.ToString("F4", culture)},format=yuva420p{postStr}";
-                    }
-
-                    case VideoEffect.None:
-                    default:
-                        return string.IsNullOrEmpty(postStr) ? preStr : preStr + postStr;
-                }
-            }
-
-            // Case 1: Photo -> Video Sticker (Standard default parameters: 3s loop, CRF 24, 300 Kbps)
+            // Case 1: Photo -> Video Sticker (Standard default parameters: 3s loop, CRF 24, 300 Kbps; no video effects or compression search)
             if (isPhoto)
             {
                 _logger.LogInformation("Converting photo {InputPath} to WebM sticker with default parameters (Duration: 3s, CRF: 24, Bitrate: 300K).", inputPath);
-                string photoFilters = BuildFilterGraph(1.0, VideoEffect.None, 3.0, compressionCategory);
+                string photoFilters = BuildVideoFilterGraph(1.0, VideoEffect.None, 3.0, compressionCategory, 30.0, needsAlpha: true, corners, removeGifBg, chromaTolerance);
                 string photoArgs = $"-loop 1 -i \"{effectiveInputPath}\" -vf \"{photoFilters}\" -c:v libvpx-vp9 -crf 24 -b:v 300K -pix_fmt yuva420p -an -t 3 -y \"{outputPath}\"";
 
                 await RunFFmpegCommandAsync(photoArgs, cancellationToken);
@@ -363,98 +564,77 @@ public class FFmpegService
             }
 
             // Case 2: Video -> Sticker
+            var probe = await ProbeVideoInfoAsync(inputPath, cancellationToken);
             string inputDecoder = "";
-            var codec = await GetVideoCodecAsync(inputPath, cancellationToken);
-            if (codec == "vp9")
+            if (probe.Codec == "vp9")
             {
                 inputDecoder = "-c:v libvpx-vp9 ";
                 _logger.LogInformation("Input uses VP9. Using libvpx-vp9 decoder to preserve alpha transparency.");
             }
-            else if (codec == "vp8")
+            else if (probe.Codec == "vp8")
             {
                 inputDecoder = "-c:v libvpx ";
                 _logger.LogInformation("Input uses VP8. Using libvpx decoder to preserve alpha transparency.");
             }
 
-            double probedDuration = await GetVideoDurationAsync(inputPath, cancellationToken);
-            if (probedDuration <= 0.1) probedDuration = 3.0;
+            bool needsAlpha = probe.HasAlpha || corners != CornerRadius.None || removeGifBg != GifBackground.None;
+            string targetPixFmt = needsAlpha ? "yuva420p" : "yuv420p";
 
-            double speedupFactor = videoSpeed switch
-            {
-                VideoSpeed.Speed1_5x => 1.5,
-                VideoSpeed.Speed2x => 2.0,
-                _ => 1.0
-            };
+            var (targetDuration, outputDuration, activeEffect, speedupFactor) =
+                ComputeVideoTiming(probe.Duration, compressionCategory, videoSpeed, effect);
 
-            double maxAllowedDuration = compressionCategory == VideoCompressionCategory.UpTo10s ? 10.0 : 3.0;
-            double effectiveDuration = probedDuration / speedupFactor;
-            double targetDuration = Math.Min(effectiveDuration, maxAllowedDuration);
-            if (targetDuration < 0.5) targetDuration = 0.5;
+            double initialFps = activeEffect == VideoEffect.Crossfade
+                ? 30.0
+                : Math.Clamp(Math.Round(probe.Fps, 2), 10.0, 30.0);
 
-            // Effect duration safety checks
-            VideoEffect activeEffect = effect;
-            if (activeEffect == VideoEffect.Crossfade)
-            {
-                // Crossfade needs at least 2 * 5 frames (approx 0.34s) plus margin -> min 1.0s
-                if (targetDuration < 1.0)
-                {
-                    _logger.LogWarning("Video duration ({Duration:F2}s) is too short for crossfade. Disabling crossfade effect.", targetDuration);
-                    activeEffect = VideoEffect.None;
-                }
-            }
-            else if (activeEffect == VideoEffect.FreezeFrame)
-            {
-                // Freeze frame requires at least 1.5s (0.5s action + 1s freeze)
-                if (targetDuration < 1.5)
-                {
-                    _logger.LogWarning("Video duration ({Duration:F2}s) is too short for freeze frame. Disabling freeze frame effect.", targetDuration);
-                    activeEffect = VideoEffect.None;
-                }
-            }
-
-            // Output duration and target duration after effect processing
-            double outputDuration = targetDuration;
-            if (activeEffect == VideoEffect.Crossfade)
-            {
-                // xfade overlap reduces total duration by transition duration (5 frames @ 30fps)
-                outputDuration = targetDuration - (5.0 / 30.0);
-            }
-            else if (activeEffect == VideoEffect.Boomerang)
-            {
-                if (compressionCategory == VideoCompressionCategory.UpTo3s)
-                {
-                    // Boomerang (Auto-SpeedUp): preserves entire video up to 3s, speeds up 2x -> output is targetDuration <= 3.0s
-                    outputDuration = targetDuration;
-                }
-                else
-                {
-                    // Boomerang (Full Length): plays up to 5s at normal speed forward + backward -> output up to 10.0s
-                    double halfDur = Math.Min(effectiveDuration, 5.0);
-                    if (halfDur < 0.5) halfDur = 0.5;
-                    outputDuration = halfDur * 2.0;
-                    targetDuration = outputDuration;
-                }
-            }
-
-            _logger.LogInformation("Processing video sticker: Input={InputPath}, ProbedDuration={ProbedDuration:F2}s, Speed={Speedup}x, EffectiveDuration={EffectiveDuration:F2}s, TargetDuration={TargetDuration:F2}s, OutputDuration={OutputDuration:F2}s, MaxLimit={MaxAllowedDuration}s, Mode={Mode}, Effect={Effect}, Category={Category}", 
-                inputPath, probedDuration, speedupFactor, effectiveDuration, targetDuration, outputDuration, maxAllowedDuration, compressionMode, activeEffect, compressionCategory);
-
-            string videoFilters = BuildFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory);
+            _logger.LogInformation(
+                "Processing video sticker: Input={InputPath}, ProbedDuration={ProbedDuration:F2}s, ProbedFps={ProbedFps:F2}, TargetFps={TargetFps:F2}, PixFmt={PixFmt}, Speed={Speedup}x, TargetDuration={TargetDuration:F2}s, OutputDuration={OutputDuration:F2}s, Mode={Mode}, Effect={Effect}, Category={Category}",
+                inputPath, probe.Duration, probe.Fps, initialFps, targetPixFmt, speedupFactor, targetDuration, outputDuration, compressionMode, activeEffect, compressionCategory);
 
             // Execute selected compression algorithm
             switch (compressionMode)
             {
                 case VideoCompressionMode.Trim:
-                    await ExecuteTrimCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, outputDuration, cancellationToken);
+                {
+                    string videoFilters = BuildVideoFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory, initialFps, needsAlpha, corners, removeGifBg, chromaTolerance);
+                    await ExecuteTrimCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, targetPixFmt, outputDuration, cancellationToken);
                     break;
+                }
 
                 case VideoCompressionMode.Adaptive:
-                    await ExecuteAdaptiveCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, outputDuration, cancellationToken);
-                    break;
-
                 case VideoCompressionMode.Heavy:
-                    await ExecuteHeavyCompressionAsync(effectiveInputPath, outputPath, inputDecoder, videoFilters, outputDuration, cancellationToken);
+                {
+                    var profile = compressionMode == VideoCompressionMode.Heavy ? HeavyProfile : AdaptiveProfile;
+                    var fpsLadder = new List<double> { initialFps };
+                    if (activeEffect != VideoEffect.Crossfade)
+                    {
+                        if (initialFps > 20.5) fpsLadder.Add(20.0);
+                        if (initialFps > 15.5) fpsLadder.Add(15.0);
+                    }
+
+                    bool fitFound = false;
+                    for (int i = 0; i < fpsLadder.Count; i++)
+                    {
+                        double attemptFps = fpsLadder[i];
+                        string videoFilters = BuildVideoFilterGraph(speedupFactor, activeEffect, targetDuration, compressionCategory, attemptFps, needsAlpha, corners, removeGifBg, chromaTolerance);
+                        fitFound = await SearchBestFitAsync(profile, effectiveInputPath, outputPath, inputDecoder, videoFilters, targetPixFmt, outputDuration, cancellationToken);
+                        if (fitFound)
+                            break;
+
+                        if (i + 1 < fpsLadder.Count)
+                        {
+                            _logger.LogWarning("[{Mode}] Could not fit under 256 KB at {Fps:F1} fps. Stepping down to {NextFps:F1} fps.",
+                                profile.Name, attemptFps, fpsLadder[i + 1]);
+                        }
+                    }
+
+                    if (!fitFound)
+                    {
+                        throw new InvalidOperationException(
+                            $"[{profile.Name}] No encode fit into {MaxStickerBytes / 1024} KB even after FPS step-down (content too complex).");
+                    }
                     break;
+                }
             }
 
             if (!File.Exists(outputPath))
@@ -471,6 +651,126 @@ public class FFmpegService
         }
     }
 
+    private sealed record GifEncodeStep(int MaxDimension, double MaxFps, int MaxColors, string Dither);
+
+    public async Task ConvertToGifAsync(
+        string inputPath,
+        string outputPath,
+        VideoCompressionCategory compressionCategory,
+        VideoSpeed videoSpeed,
+        CornerRadius corners,
+        GifBackground removeGifBg,
+        ChromaKeyTolerance chromaTolerance,
+        VideoEffect effect,
+        CancellationToken cancellationToken)
+    {
+        var probe = await ProbeVideoInfoAsync(inputPath, cancellationToken);
+        var decoderArgs = GetAlphaInputDecoderArgs(probe.Codec);
+
+        var (targetDuration, outputDuration, activeEffect, speedupFactor) =
+            ComputeVideoTiming(probe.Duration, compressionCategory, videoSpeed, effect);
+
+        long maxGifBytes = compressionCategory == VideoCompressionCategory.UpTo10s
+            ? 4 * 1024 * 1024
+            : 2 * 1024 * 1024;
+
+        GifEncodeStep[] steps = compressionCategory == VideoCompressionCategory.UpTo10s
+            ? [
+                new(400, 12.0, 128, "bayer:bayer_scale=5"),
+                new(320, 10.0, 96, "bayer:bayer_scale=5"),
+                new(260, 10.0, 64, "none")
+              ]
+            : [
+                new(480, 15.0, 128, "bayer:bayer_scale=5"),
+                new(360, 12.0, 96, "bayer:bayer_scale=5"),
+                new(280, 10.0, 64, "none")
+              ];
+
+        var workDir = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
+        var candidatePath = Path.Combine(workDir, $"{Guid.NewGuid():N}_gif_cand.gif");
+        var bestPath = Path.Combine(workDir, $"{Guid.NewGuid():N}_gif_best.gif");
+        long bestSize = long.MaxValue;
+
+        try
+        {
+            for (int i = 0; i < steps.Length; i++)
+            {
+                var step = steps[i];
+                // Never bump FPS to 30 for Crossfade in GIF export (doubles frame count and file size)
+                double targetFps = Math.Clamp(Math.Round(probe.Fps, 2), 8.0, step.MaxFps);
+
+                string baseFilters = BuildVideoFilterGraph(
+                    speedupFactor,
+                    activeEffect,
+                    targetDuration,
+                    compressionCategory,
+                    targetFps,
+                    needsAlpha: true,
+                    corners,
+                    removeGifBg,
+                    chromaTolerance,
+                    maxDimension: step.MaxDimension,
+                    allowUpscale: false);
+
+                string gifFilterGraph =
+                    $"{baseFilters},format=rgba,split[gif_s0][gif_s1];" +
+                    $"[gif_s0]palettegen=max_colors={step.MaxColors}:stats_mode=diff:reserve_transparent=1[gif_pal];" +
+                    $"[gif_s1][gif_pal]paletteuse=dither={step.Dither}:diff_mode=rectangle:alpha_threshold=128";
+
+                var args = new List<string> { "-y" };
+                args.AddRange(decoderArgs);
+                args.AddRange(new[]
+                {
+                    "-i", inputPath,
+                    "-vf", gifFilterGraph,
+                    "-loop", "0",
+                    "-an",
+                    "-t", outputDuration.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    candidatePath
+                });
+
+                _logger.LogInformation(
+                    "[GIF Attempt {Attempt}/{Total}] Encoding {InputPath} (maxDim={MaxDim}px, fps={Fps}, colors={Colors}, dither={Dither}).",
+                    i + 1, steps.Length, inputPath, step.MaxDimension, targetFps, step.MaxColors, step.Dither);
+
+                await RunFFmpegArgumentsAsync(args, cancellationToken);
+
+                if (File.Exists(candidatePath))
+                {
+                    long size = new FileInfo(candidatePath).Length;
+                    _logger.LogInformation(
+                        "[GIF Attempt {Attempt}/{Total}] Output size: {SizeKB:F1} KB (target: <= {LimitKB} KB).",
+                        i + 1, steps.Length, size / 1024.0, maxGifBytes / 1024);
+
+                    if (size < bestSize)
+                    {
+                        File.Move(candidatePath, bestPath, overwrite: true);
+                        bestSize = size;
+                    }
+
+                    if (size <= maxGifBytes)
+                    {
+                        File.Move(bestPath, outputPath, overwrite: true);
+                        return;
+                    }
+                }
+            }
+
+            if (bestSize == long.MaxValue || !File.Exists(bestPath))
+                throw new Exception("FFmpeg failed to produce a GIF file.");
+
+            File.Move(bestPath, outputPath, overwrite: true);
+            _logger.LogWarning(
+                "[GIF Final] Smallest output ({SizeKB:F1} KB) exceeds target budget ({LimitKB} KB); returning smallest result.",
+                bestSize / 1024.0, maxGifBytes / 1024);
+        }
+        finally
+        {
+            TryDelete(candidatePath);
+            TryDelete(bestPath);
+        }
+    }
+
     #region Compression Algorithms
 
     /// <summary>
@@ -481,18 +781,19 @@ public class FFmpegService
         string inputPath, 
         string outputPath, 
         string inputDecoder, 
-        string videoFilters, 
+        string videoFilters,
+        string pixFmt,
         double duration, 
         CancellationToken cancellationToken)
     {
-        _logger.LogInformation("--> Executing Trim compression: Target duration {Duration:F2}s", duration);
+        _logger.LogInformation("--> Executing Trim compression: Target duration {Duration:F2}s, PixFmt={PixFmt}", duration, pixFmt);
 
         int crf = 15;
         int bitrateKbps = Math.Clamp((int)(1900.0 / duration), 120, 500);
 
         for (int attempt = 1; attempt <= 3; attempt++)
         {
-            string args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt yuva420p -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
+            string args = $"{inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -c:v libvpx-vp9 -crf {crf} -b:v {bitrateKbps}K -pix_fmt {pixFmt} -g 30 -speed 2 -an -t {duration.ToString(System.Globalization.CultureInfo.InvariantCulture)} -y \"{outputPath}\"";
 
             _logger.LogInformation("[Trim Attempt {Attempt}/3] Starting encode: duration={Duration:F2}s, bitrate={Bitrate}Kbps, crf={Crf}", 
                 attempt, duration, bitrateKbps, crf);
@@ -534,10 +835,6 @@ public class FFmpegService
     private const long MaxStickerBytes = 256 * 1024;
     private const long MaxStaticWebpStickerBytes = 512 * 1024;
 
-    // In constrained-quality mode CRF is only a quality ceiling, the bitrate is what really
-    // controls file size. So bitrate is the ONLY parameter the search moves.
-    private const int QualityCeilingCrf = 10;
-
     private const int MinBitrateKbps = 20;
 
     private sealed record SearchProfile(
@@ -548,40 +845,31 @@ public class FFmpegService
         int Pass1Speed,
         int Pass2Speed);
 
-    // Adaptive: optimistic start (usually 1-2 encodes), fast encoder, ~95% fill is good enough.
-    private static readonly SearchProfile AdaptiveProfile = new("Adaptive", 0.95, 0.95, 5, 4, 2);
+    // Adaptive: pure 2-pass VBR, high-efficiency VP9 flags, ~96.5% fill window.
+    private static readonly SearchProfile AdaptiveProfile = new("Adaptive", 0.96, 0.965, 6, 4, 1);
 
-    // Heavy: conservative start (a valid file exists after the 1st encode), slower encoder, tighter fill.
-    private static readonly SearchProfile HeavyProfile = new("Heavy", 0.60, 0.985, 7, 4, 1);
+    // Heavy: conservative start (valid file on 1st encode), slowest/highest quality encoder, tighter fill.
+    private static readonly SearchProfile HeavyProfile = new("Heavy", 0.65, 0.985, 7, 4, 0);
 
-    private Task ExecuteAdaptiveCompressionAsync(
-        string inputPath, string outputPath, string inputDecoder, string videoFilters,
-        double duration, CancellationToken cancellationToken)
-        => SearchBestFitAsync(AdaptiveProfile, inputPath, outputPath, inputDecoder, videoFilters, duration, cancellationToken);
-
-    private Task ExecuteHeavyCompressionAsync(
-        string inputPath, string outputPath, string inputDecoder, string videoFilters,
-        double duration, CancellationToken cancellationToken)
-        => SearchBestFitAsync(HeavyProfile, inputPath, outputPath, inputDecoder, videoFilters, duration, cancellationToken);
-
-    private static string BuildVp9Args(string sourcePath, int bitrateKbps, int speed, int pass, string passLogPrefix, string outputPath)
+    private static string BuildVp9Args(string sourcePath, string pixFmt, int bitrateKbps, int speed, int pass, string passLogPrefix, string outputPath)
     {
         var sb = new System.Text.StringBuilder();
         sb.Append($"-y -i \"{sourcePath}\" ");
-        sb.Append($"-c:v libvpx-vp9 -pix_fmt yuva420p -b:v {bitrateKbps}K -crf {QualityCeilingCrf} ");
-        // One GOP for the whole clip (<= 10 s * 30 fps): key frames are expensive and a sticker never needs seeking.
-        sb.Append($"-g 300 -auto-alt-ref 1 -lag-in-frames 25 -row-mt 1 -speed {speed} -an ");
+        sb.Append($"-c:v libvpx-vp9 -pix_fmt {pixFmt} -b:v {bitrateKbps}K ");
+        // One GOP for the whole clip (<= 10 s * 30 fps) + AQ mode 2 + temporal dependency + altref noise reduction.
+        sb.Append($"-g 300 -auto-alt-ref 1 -lag-in-frames 25 -aq-mode 2 -enable-tpl 1 -arnr-maxframes 7 -arnr-strength 4 -row-mt 1 -quality good -cpu-used {speed} -an ");
         sb.Append($"-pass {pass} -passlogfile \"{passLogPrefix}\" ");
         sb.Append(pass == 1 ? "-f null -" : $"\"{outputPath}\"");
         return sb.ToString();
     }
 
-    private async Task SearchBestFitAsync(
+    private async Task<bool> SearchBestFitAsync(
         SearchProfile profile,
         string inputPath,
         string outputPath,
         string inputDecoder,
         string videoFilters,
+        string pixFmt,
         double duration,
         CancellationToken cancellationToken)
     {
@@ -609,18 +897,18 @@ public class FFmpegService
         {
             // Filters (scale, geq corners, colorkey...) are expensive: run them ONCE into a lossless intermediate.
             await RunFFmpegCommandAsync(
-                $"-y {inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -an -t {duration.ToString(inv)} -c:v ffv1 -pix_fmt yuva420p \"{sourcePath}\"",
+                $"-y {inputDecoder}-i \"{inputPath}\" -vf \"{videoFilters}\" -an -t {duration.ToString(inv)} -c:v ffv1 -pix_fmt {pixFmt} \"{sourcePath}\"",
                 cancellationToken);
 
             // First pass ONCE: its statistics do not depend on the target bitrate, so every pass 2 below reuses it.
             await RunFFmpegCommandAsync(
-                BuildVp9Args(sourcePath, (int)bitrate, profile.Pass1Speed, 1, passLog, candidatePath), cancellationToken);
+                BuildVp9Args(sourcePath, pixFmt, (int)bitrate, profile.Pass1Speed, 1, passLog, candidatePath), cancellationToken);
 
             for (int attempt = 1; attempt <= profile.MaxEncodes; attempt++)
             {
                 int kbps = Math.Max(MinBitrateKbps, (int)Math.Round(bitrate));
                 await RunFFmpegCommandAsync(
-                    BuildVp9Args(sourcePath, kbps, profile.Pass2Speed, 2, passLog, candidatePath), cancellationToken);
+                    BuildVp9Args(sourcePath, pixFmt, kbps, profile.Pass2Speed, 2, passLog, candidatePath), cancellationToken);
                 encodes++;
 
                 long size = new FileInfo(candidatePath).Length;
@@ -671,14 +959,13 @@ public class FFmpegService
 
             if (bestSize == 0)
             {
-                // Explicit failure instead of sending an oversized file to Telegram.
-                throw new InvalidOperationException(
-                    $"[{profile.Name}] No encode fit into {MaxStickerBytes / 1024} KB after {encodes} attempts (content too complex).");
+                return false;
             }
 
             File.Move(bestPath, outputPath, overwrite: true);
             _logger.LogInformation("[{Mode} Done] {SizeKB:F1} KB ({Fill:P1} of limit) after {Encodes} encodes",
                 profile.Name, bestSize / 1024.0, (double)bestSize / MaxStickerBytes, encodes);
+            return true;
         }
         finally
         {
@@ -791,17 +1078,15 @@ public class FFmpegService
     private async Task<string?> DetectAlphaBoundingBoxAsync(
         string inputPath,
         GifBackground removeGifBg,
+        ChromaKeyTolerance chromaTolerance,
         CancellationToken cancellationToken)
     {
         var probeFilters = new List<string> { "format=rgba" };
 
-        if (removeGifBg == GifBackground.Black)
+        var keyFilter = BuildColorkeyFilter(removeGifBg, chromaTolerance);
+        if (!string.IsNullOrEmpty(keyFilter))
         {
-            probeFilters.Add("colorkey=black:0.05:0.05");
-        }
-        else if (removeGifBg == GifBackground.White)
-        {
-            probeFilters.Add("colorkey=white:0.05:0.05");
+            probeFilters.Add(keyFilter);
         }
 
         // Ignore invisible ~1% alpha dust while keeping anti-aliased edges
@@ -882,25 +1167,23 @@ public class FFmpegService
         string inputPath,
         CornerRadius corners,
         GifBackground removeGifBg,
+        ChromaKeyTolerance chromaTolerance,
         bool autoTrim,
         bool square1x1,
         CancellationToken cancellationToken)
     {
         var filters = new List<string> { "format=rgba" };
 
-        if (removeGifBg == GifBackground.Black)
+        var keyFilter = BuildColorkeyFilter(removeGifBg, chromaTolerance);
+        if (!string.IsNullOrEmpty(keyFilter))
         {
-            filters.Add("colorkey=black:0.05:0.05");
-        }
-        else if (removeGifBg == GifBackground.White)
-        {
-            filters.Add("colorkey=white:0.05:0.05");
+            filters.Add(keyFilter);
         }
 
         string? cropFilter = null;
         if (autoTrim)
         {
-            cropFilter = await DetectAlphaBoundingBoxAsync(inputPath, removeGifBg, cancellationToken);
+            cropFilter = await DetectAlphaBoundingBoxAsync(inputPath, removeGifBg, chromaTolerance, cancellationToken);
             if (!string.IsNullOrEmpty(cropFilter))
             {
                 filters.Add(cropFilter);
@@ -998,12 +1281,14 @@ public class FFmpegService
         GifBackground removeGifBg,
         bool autoTrim,
         bool square1x1,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low)
     {
         string filterGraph = await BuildStaticImageFilterGraphAsync(
             inputPath,
             corners,
             removeGifBg,
+            chromaTolerance,
             autoTrim,
             square1x1,
             cancellationToken);
@@ -1018,12 +1303,14 @@ public class FFmpegService
         GifBackground removeGifBg,
         bool autoTrim,
         bool square1x1,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ChromaKeyTolerance chromaTolerance = ChromaKeyTolerance.Low)
     {
         string filterGraph = await BuildStaticImageFilterGraphAsync(
             inputPath,
             corners,
             removeGifBg,
+            chromaTolerance,
             autoTrim,
             square1x1,
             cancellationToken);

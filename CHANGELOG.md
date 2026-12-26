@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Media Processing Enhancements**:
+  - **Custom Chroma Key Presets & Tolerance**: Added `Green` (`0x00FF00`) and `Blue` (`0x0000FF`) presets alongside `Black`/`White`, plus `ChromaKeyTolerance` (`Low: 0.05/0.05`, `Medium: 0.15/0.08`, `High: 0.28/0.12`) shared across video, GIF, and static WebP/PNG pipelines. Tolerance buttons are always visible in the Remove Background submenu.
+  - **Transparent `.gif` Video Export**: Added `VideoOutputFormat` (`WebmSticker` / `Gif` via single-command 2-pass `palettegen`+`paletteuse` with explicit `format=rgba`, `reserve_transparent=1`, `bayer:bayer_scale=5`, and `diff_mode=rectangle`) in `/settings` → **Video Format** (video/GIF inputs only; static PNG/JPG/WebP images remain unaffected). Includes adaptive 3-step size optimization (no upscaling, max `480px`/`400px`, no 30 fps `Crossfade` bump, proportional corner rounding) targeting `<= 2 MB` (3s) / `<= 4 MB` (10s). GIF files are sent via `SendDocument` with `disableContentTypeDetection: true` to prevent Telegram's automatic GIF-to-MP4 conversion and preserve transparency. (Animated WebP was dropped because Telegram/Windows treat it as a static 1-frame image; legacy `VideoFormat = 1` DB rows safely fall back to `WebmSticker`.)
+  - SQLite columns and `ALTER TABLE` migrations for `ChromaTolerance` and `VideoFormat`.
 - **Static `.webp` Image Polish**:
   - Added premultiplied alpha scaling (`premultiply=inplace=1` / `unpremultiply=inplace=1`) in `FFmpegService.ConvertToStaticWebpStickerAsync` to eliminate white/bright contour halos on straight-alpha PNGs during Lanczos downscaling.
   - Added `StaticWebpAutoTrim` setting and two-stage alpha bounding-box detection (`alphaextract,bbox=min_val=4` + `crop`) to automatically trim excess empty transparent margins.
@@ -25,6 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added startup auto-download/update check (`AutoUpdateFFmpeg`, `FFmpegUpdateCheckHours`, `ToolsDirectory` in `BotSettings`) tracked via `ffmpeg-manifest.json`, plus standalone `scripts/ensure-ffmpeg.ps1` (`-Force`, `-CheckOnly`).
 
 ### Changed
+- **Upgraded `Adaptive` & `Heavy` VP9 Video Compression Engine** (`FFmpegService`, video inputs only):
+  - Added combined JSON `ffprobe` metadata probe (`ProbeVideoInfoAsync`) detecting codec, `pix_fmt`, duration, `avg_frame_rate`, and alpha presence (`alpha_mode` tag / alpha pixel formats).
+  - Smart `yuv420p` vs `yuva420p` encoding: opaque videos skip alpha side-data and spend 100% of the 256 KB budget on RGB detail.
+  - Native FPS preservation (`10–30 fps`, keeping `30 fps` for `Crossfade`) instead of upsampling `15–24 fps` clips to `30 fps`, plus automatic FPS step-down fallback (`20` / `15` fps) when a clip cannot fit under 256 KB.
+  - Pure 2-pass VBR with `-aq-mode 2 -enable-tpl 1 -arnr-maxframes 7 -arnr-strength 4 -quality good`, `-cpu-used 1` (`Adaptive`, `96.5%` fill window) / `-cpu-used 0` (`Heavy`, `98.5%` fill window), and `flags=lanczos` + premultiplied alpha scaling.
 - Migrated all Telegram formatted messages from legacy `ParseMode.Markdown` to **`ParseMode.Html`** with unified `StickerStatsFormatter.EscapeHtml(...)` and properly escaped HTML entities (`&amp;`, `&lt;`, `&gt;`).
 - Removed `<Content Include="tools\ffmpeg\win-x64\**\*.*">` copy rule from `TelegramHandlerBot.csproj` so `bin/Debug` and `bin/Release` share one tools folder.
 

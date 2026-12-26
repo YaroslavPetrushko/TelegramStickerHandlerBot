@@ -37,9 +37,24 @@ public enum BotLanguage
 
 public enum GifBackground
 {
-    None,
-    Black,
-    White
+    None = 0,
+    Black = 1,
+    White = 2,
+    Green = 3,
+    Blue = 4
+}
+
+public enum ChromaKeyTolerance
+{
+    Low = 0,     // 0.05 / 0.05
+    Medium = 1,  // 0.15 / 0.08
+    High = 2     // 0.28 / 0.12
+}
+
+public enum VideoOutputFormat
+{
+    WebmSticker = 0,
+    Gif = 2
 }
 
 public enum VideoEffect
@@ -72,6 +87,8 @@ public class UserSettings
     public bool StaticWebpSquare1x1 { get; set; } = false;
     public StaticWebpDelivery WebpDelivery { get; set; } = StaticWebpDelivery.Sticker;
     public GifBackground RemoveGifBackground { get; set; } = GifBackground.None;
+    public ChromaKeyTolerance ChromaTolerance { get; set; } = ChromaKeyTolerance.Low;
+    public VideoOutputFormat VideoFormat { get; set; } = VideoOutputFormat.WebmSticker;
     public VideoEffect Effect { get; set; } = VideoEffect.None;
     public bool IsWhitelisted { get; set; } = false;
 

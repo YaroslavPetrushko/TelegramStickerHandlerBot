@@ -193,4 +193,212 @@ public sealed class FFmpegServiceIntegrationTests : IDisposable
         Assert.Equal(512, height);
         Assert.True(width < 512, $"Expected cropped width < 512, got {width}");
     }
+
+    private async Task<string> ProbeFrameRateAsync(string path)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = _ffprobePath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[]
+        {
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=r_frame_rate",
+            "-of", "csv=p=0",
+            path
+        })
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var proc = Process.Start(psi)!;
+        var stdout = (await proc.StandardOutput.ReadToEndAsync()).Trim();
+        await proc.WaitForExitAsync();
+        Assert.Equal(0, proc.ExitCode);
+        return stdout;
+    }
+
+    [Fact]
+    public async Task ConvertToWebmStickerAsync_Opaque24FpsMp4_PreservesYuv420pAndNativeFps()
+    {
+        var inputMp4 = Path.Combine(_tempDir, "opaque24.mp4");
+        var outputWebm = Path.Combine(_tempDir, "opaque24.webm");
+
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=320x240:r=24:d=1.5",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            inputMp4);
+
+        await _service.ConvertToWebmStickerAsync(
+            inputMp4,
+            outputWebm,
+            isPhoto: false,
+            VideoCompressionCategory.UpTo3s,
+            VideoCompressionMode.Adaptive,
+            VideoSpeed.Speed1x,
+            CornerRadius.None,
+            GifBackground.None,
+            VideoEffect.None,
+            CancellationToken.None);
+
+        Assert.True(File.Exists(outputWebm));
+        Assert.True(new FileInfo(outputWebm).Length <= 256 * 1024);
+
+        var (codec, width, height, pixFmt) = await ProbeVideoStreamAsync(outputWebm);
+        var fps = await ProbeFrameRateAsync(outputWebm);
+        Assert.Equal("vp9", codec);
+        Assert.Equal("yuv420p", pixFmt);
+        Assert.Equal(512, Math.Max(width, height));
+        Assert.Equal("24/1", fps);
+    }
+
+    private async Task<byte> ProbePixelAlphaAsync(string path, int x, int y)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[]
+        {
+            "-v", "error",
+            "-i", path,
+            "-vf", $"format=rgba,crop=1:1:{x}:{y}",
+            "-frames:v", "1",
+            "-f", "rawvideo",
+            "pipe:1"
+        })
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var proc = Process.Start(psi)!;
+        using var ms = new MemoryStream();
+        var copyTask = proc.StandardOutput.BaseStream.CopyToAsync(ms);
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        await copyTask;
+        var stderr = await stderrTask;
+        Assert.True(proc.ExitCode == 0, $"ffmpeg pixel probe exited {proc.ExitCode}: {stderr}");
+
+        var bytes = ms.ToArray();
+        Assert.Equal(4, bytes.Length);
+        return bytes[3];
+    }
+
+    [Fact]
+    public async Task ConvertToGifAsync_RoundedCorners_PreservesTransparentCorners()
+    {
+        var inputMp4 = Path.Combine(_tempDir, "gif_round_src.mp4");
+        var outputGif = Path.Combine(_tempDir, "round.gif");
+
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=320x240:r=15:d=1.0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            inputMp4);
+
+        await _service.ConvertToGifAsync(
+            inputMp4,
+            outputGif,
+            VideoCompressionCategory.UpTo3s,
+            VideoSpeed.Speed1x,
+            CornerRadius.Large,
+            GifBackground.None,
+            ChromaKeyTolerance.Low,
+            VideoEffect.None,
+            CancellationToken.None);
+
+        Assert.True(File.Exists(outputGif));
+        var (codec, width, height, _) = await ProbeVideoStreamAsync(outputGif);
+        Assert.Equal("gif", codec);
+        Assert.Equal(320, width);
+        Assert.Equal(240, height);
+        Assert.True(new FileInfo(outputGif).Length <= 2 * 1024 * 1024);
+
+        var cornerAlpha = await ProbePixelAlphaAsync(outputGif, 0, 0);
+        var centerAlpha = await ProbePixelAlphaAsync(outputGif, width / 2, height / 2);
+        Assert.Equal(0, cornerAlpha);
+        Assert.Equal(255, centerAlpha);
+    }
+
+    [Fact]
+    public async Task ConvertToGifAsync_CrossfadeAndLargeInput_DownscalesAndStaysCompact()
+    {
+        var inputMp4 = Path.Combine(_tempDir, "gif_large_src.mp4");
+        var outputGif = Path.Combine(_tempDir, "large_xfade.gif");
+
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=640x480:r=24:d=2.0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            inputMp4);
+
+        await _service.ConvertToGifAsync(
+            inputMp4,
+            outputGif,
+            VideoCompressionCategory.UpTo3s,
+            VideoSpeed.Speed1x,
+            CornerRadius.Large,
+            GifBackground.None,
+            ChromaKeyTolerance.Low,
+            VideoEffect.Crossfade,
+            CancellationToken.None);
+
+        Assert.True(File.Exists(outputGif));
+        var (codec, width, height, _) = await ProbeVideoStreamAsync(outputGif);
+        Assert.Equal("gif", codec);
+        Assert.True(Math.Max(width, height) <= 480, $"Expected max dimension <= 480, got {width}x{height}");
+        Assert.True(new FileInfo(outputGif).Length <= 2 * 1024 * 1024,
+            $"Expected GIF <= 2 MB, got {new FileInfo(outputGif).Length / 1024.0:F1} KB");
+
+        var cornerAlpha = await ProbePixelAlphaAsync(outputGif, 0, 0);
+        var centerAlpha = await ProbePixelAlphaAsync(outputGif, width / 2, height / 2);
+        Assert.Equal(0, cornerAlpha);
+        Assert.Equal(255, centerAlpha);
+    }
+
+    [Fact]
+    public async Task ConvertToGifAsync_BoomerangAndGreenChromaKey_ProducesValidGif()
+    {
+        var inputMp4 = Path.Combine(_tempDir, "gif_src.mp4");
+        var outputGif = Path.Combine(_tempDir, "out.gif");
+
+        await RunToolAsync(_ffmpegPath,
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=s=320x240:r=15:d=1.5",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            inputMp4);
+
+        await _service.ConvertToGifAsync(
+            inputMp4,
+            outputGif,
+            VideoCompressionCategory.UpTo3s,
+            VideoSpeed.Speed1x,
+            CornerRadius.None,
+            GifBackground.Green,
+            ChromaKeyTolerance.Medium,
+            VideoEffect.Boomerang,
+            CancellationToken.None);
+
+        Assert.True(File.Exists(outputGif));
+        var (codec, width, height, _) = await ProbeVideoStreamAsync(outputGif);
+        Assert.Equal("gif", codec);
+        Assert.Equal(320, width);
+        Assert.Equal(240, height);
+        Assert.True(new FileInfo(outputGif).Length <= 2 * 1024 * 1024);
+    }
 }

@@ -52,6 +52,9 @@ public sealed class UserSettingsAndQueueTests : IDisposable
             s.StaticWebpAutoTrim = true;
             s.StaticWebpSquare1x1 = true;
             s.WebpDelivery = StaticWebpDelivery.Both;
+            s.RemoveGifBackground = GifBackground.Green;
+            s.ChromaTolerance = ChromaKeyTolerance.High;
+            s.VideoFormat = VideoOutputFormat.Gif;
             s.IsWhitelisted = true;
         });
 
@@ -67,7 +70,21 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.True(loaded.StaticWebpAutoTrim);
         Assert.True(loaded.StaticWebpSquare1x1);
         Assert.Equal(StaticWebpDelivery.Both, loaded.WebpDelivery);
+        Assert.Equal(GifBackground.Green, loaded.RemoveGifBackground);
+        Assert.Equal(ChromaKeyTolerance.High, loaded.ChromaTolerance);
+        Assert.Equal(VideoOutputFormat.Gif, loaded.VideoFormat);
         Assert.True(loaded.IsWhitelisted);
+
+        // Legacy VideoFormat = 1 (removed AnimatedWebp) should safely fall back to WebmSticker
+        using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            conn.Open();
+            using var cmd = new SqliteCommand("UPDATE UserSettings SET VideoFormat = 1 WHERE UserId = 42;", conn);
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+
+        var legacyFallbackSvc = new UserSettingsService(NullLogger<UserSettingsService>.Instance, _dbPath);
+        Assert.Equal(VideoOutputFormat.WebmSticker, legacyFallbackSvc.GetSettings(42).VideoFormat);
 
         // Reset preserves language & whitelist
         reloadedSvc.ResetSettings(42, preserveLanguage: true);
@@ -83,6 +100,9 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.False(afterReset.StaticWebpAutoTrim);
         Assert.False(afterReset.StaticWebpSquare1x1);
         Assert.Equal(StaticWebpDelivery.Sticker, afterReset.WebpDelivery);
+        Assert.Equal(GifBackground.None, afterReset.RemoveGifBackground);
+        Assert.Equal(ChromaKeyTolerance.Low, afterReset.ChromaTolerance);
+        Assert.Equal(VideoOutputFormat.WebmSticker, afterReset.VideoFormat);
     }
 
     [Fact]
