@@ -131,7 +131,21 @@ public class UserSettings
     public VideoCompressionMode CompressionMode { get; set; } = VideoCompressionMode.Adaptive;
     public VideoSpeed Speed { get; set; } = VideoSpeed.Speed1x;
     public CornerRadius Corners { get; set; } = CornerRadius.None;
-    public BotLanguage Language { get; set; } = BotLanguage.UA;
+    private string _languageCode = Localization.DefaultLanguageCode;
+
+    public string LanguageCode
+    {
+        get => _languageCode;
+        set => _languageCode = Localization.NormalizeCode(value);
+    }
+
+    public BotLanguage Language
+    {
+        get => string.Equals(_languageCode, Localization.DefaultLanguageCode, StringComparison.OrdinalIgnoreCase)
+            ? BotLanguage.UA
+            : BotLanguage.ENG;
+        set => _languageCode = Localization.ToLanguageCode(value);
+    }
     public bool ReformatStickers { get; set; } = true;
     public bool StaticImageAsWebp { get; set; } = false;
     public bool StaticWebpAutoTrim { get; set; } = false;

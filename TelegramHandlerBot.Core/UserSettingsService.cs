@@ -69,7 +69,8 @@ public class UserSettingsService
                     UpscaleModel INTEGER NOT NULL DEFAULT 0,
                     UpscaleDenoise INTEGER NOT NULL DEFAULT 0,
                     UpscaleSharpen INTEGER NOT NULL DEFAULT 0,
-                    UpscaleFormat INTEGER NOT NULL DEFAULT 0
+                    UpscaleFormat INTEGER NOT NULL DEFAULT 0,
+                    LanguageCode TEXT NOT NULL DEFAULT ''
                 );";
 
             using (var command = new SqliteCommand(createTableSql, connection))
@@ -228,7 +229,8 @@ public class UserSettingsService
                 "ALTER TABLE UserSettings ADD COLUMN UpscaleModel INTEGER NOT NULL DEFAULT 0;",
                 "ALTER TABLE UserSettings ADD COLUMN UpscaleDenoise INTEGER NOT NULL DEFAULT 0;",
                 "ALTER TABLE UserSettings ADD COLUMN UpscaleSharpen INTEGER NOT NULL DEFAULT 0;",
-                "ALTER TABLE UserSettings ADD COLUMN UpscaleFormat INTEGER NOT NULL DEFAULT 0;"
+                "ALTER TABLE UserSettings ADD COLUMN UpscaleFormat INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE UserSettings ADD COLUMN LanguageCode TEXT NOT NULL DEFAULT '';"
             })
             {
                 try
@@ -240,6 +242,14 @@ public class UserSettingsService
                 {
                     // Ignore
                 }
+            }
+
+            // Backfill ISO LanguageCode from legacy BotLanguage integer column (0 = UA -> 'uk', 1 = ENG -> 'en')
+            using (var backfillCmd = new SqliteCommand(
+                "UPDATE UserSettings SET LanguageCode = CASE Language WHEN 1 THEN 'en' ELSE 'uk' END WHERE LanguageCode = '' OR LanguageCode IS NULL;",
+                connection))
+            {
+                backfillCmd.ExecuteNonQuery();
             }
             
             var createStatsTableSql = @"
@@ -548,7 +558,7 @@ public class UserSettingsService
         lock (_settingsLock)
         {
             var userSettings = GetOrCreateSettingsInternal(userId);
-            var preservedLang = userSettings.Language;
+            var preservedLangCode = userSettings.LanguageCode;
             var isWhitelisted = userSettings.IsWhitelisted;
 
             userSettings.CompressionCategory = VideoCompressionCategory.UpTo3s;
@@ -570,7 +580,7 @@ public class UserSettingsService
             userSettings.UpscaleDenoise = UpscaleDenoiseLevel.Off;
             userSettings.UpscaleSharpen = UpscaleSharpenLevel.Off;
             userSettings.UpscaleFormat = UpscaleOutputFormat.Png;
-            userSettings.Language = preserveLanguage ? preservedLang : BotLanguage.UA;
+            userSettings.LanguageCode = preserveLanguage ? preservedLangCode : Localization.DefaultLanguageCode;
             userSettings.IsWhitelisted = isWhitelisted;
 
             SaveSettingsToDb(userSettings);
@@ -603,7 +613,7 @@ public class UserSettingsService
 
             var querySql = @"
 
-                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio, WorkMode, UpscaleScale, UpscaleModel, UpscaleDenoise, UpscaleSharpen, UpscaleFormat
+                SELECT Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio, WorkMode, UpscaleScale, UpscaleModel, UpscaleDenoise, UpscaleSharpen, UpscaleFormat, LanguageCode
 
                 FROM UserSettings
                 WHERE UserId = $userId;";
@@ -613,11 +623,18 @@ public class UserSettingsService
 
             using var reader = command.ExecuteReader();
             if (reader.Read())
+            {
+                var legacyLang = (BotLanguage)reader.GetInt32(1);
+                var rawLangCode = reader.FieldCount > 21 && !reader.IsDBNull(21) ? reader.GetString(21) : null;
+                var resolvedLangCode = !string.IsNullOrWhiteSpace(rawLangCode)
+                    ? Localization.NormalizeCode(rawLangCode)
+                    : Localization.ToLanguageCode(legacyLang);
+
                 return new UserSettings
                 {
                     UserId = userId,
                     Corners = (CornerRadius)reader.GetInt32(0),
-                    Language = (BotLanguage)reader.GetInt32(1),
+                    LanguageCode = resolvedLangCode,
                     ReformatStickers = reader.GetInt32(2) != 0,
                     RemoveGifBackground = (GifBackground)reader.GetInt32(3),
                     IsWhitelisted = reader.GetInt32(4) != 0,
@@ -669,6 +686,7 @@ public class UserSettingsService
                         ? (UpscaleOutputFormat)reader.GetInt32(20)
                         : UpscaleOutputFormat.Png
                 };
+            }
         }
 
         catch (Exception ex)
@@ -687,14 +705,15 @@ public class UserSettingsService
             connection.Open();
 
             var insertSql = @"
-                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio, WorkMode, UpscaleScale, UpscaleModel, UpscaleDenoise, UpscaleSharpen, UpscaleFormat)
-                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio, $workMode, $upscaleScale, $upscaleModel, $upscaleDenoise, $upscaleSharpen, $upscaleFormat);";
+                INSERT OR REPLACE INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, IsWhitelisted, CompressionCategory, CompressionMode, VideoSpeed, Effect, StaticImageAsWebp, StaticWebpAutoTrim, WebpDelivery, ChromaTolerance, VideoFormat, AspectRatio, WorkMode, UpscaleScale, UpscaleModel, UpscaleDenoise, UpscaleSharpen, UpscaleFormat, LanguageCode)
+                VALUES ($userId, $corners, $language, $reformatStickers, $removeGifBackground, $isWhitelisted, $compressionCategory, $compressionMode, $videoSpeed, $effect, $staticImageAsWebp, $staticWebpAutoTrim, $webpDelivery, $chromaTolerance, $videoFormat, $aspectRatio, $workMode, $upscaleScale, $upscaleModel, $upscaleDenoise, $upscaleSharpen, $upscaleFormat, $languageCode);";
 
 
             using var command = new SqliteCommand(insertSql, connection);
             command.Parameters.AddWithValue("$userId", settings.UserId);
             command.Parameters.AddWithValue("$corners", (int)settings.Corners);
             command.Parameters.AddWithValue("$language", (int)settings.Language);
+            command.Parameters.AddWithValue("$languageCode", settings.LanguageCode);
             command.Parameters.AddWithValue("$reformatStickers", settings.ReformatStickers ? 1 : 0);
             command.Parameters.AddWithValue("$removeGifBackground", (int)settings.RemoveGifBackground);
             command.Parameters.AddWithValue("$isWhitelisted", settings.IsWhitelisted ? 1 : 0);

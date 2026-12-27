@@ -139,6 +139,13 @@ public static class StickerStatsFormatter
         TrackedStickerPack pack,
         IReadOnlyList<StickerPackStatsHistory> chronologicalHistory,
         BotLanguage lang,
+        DateTime? nowUtc = null) =>
+        FormatHistoryReport(pack, chronologicalHistory, Localization.ToLanguageCode(lang), nowUtc);
+
+    public static string FormatHistoryReport(
+        TrackedStickerPack pack,
+        IReadOnlyList<StickerPackStatsHistory> chronologicalHistory,
+        string? languageCode,
         DateTime? nowUtc = null)
     {
         var now = nowUtc ?? DateTime.UtcNow;
@@ -147,25 +154,20 @@ public static class StickerStatsFormatter
         var packLink = $"https://t.me/addstickers/{Uri.EscapeDataString(pack.ShortName)}";
 
         var sb = new StringBuilder();
-        if (lang == BotLanguage.UA)
-        {
-            sb.AppendLine($"📈 <b>Історія та тренди:</b> <a href=\"{packLink}\">{safeTitle}</a>");
-            sb.AppendLine($"• Збережених знімків: <code>{chronologicalHistory.Count}</code>");
-            sb.AppendLine($"• Поточні: Used <b>{FormatNumber(pack.AllTimeUsed)}</b> · Installed <b>{FormatNumber(pack.AllTimeInstalled)}</b> · Deleted <b>{FormatNumber(pack.AllTimeDeleted)}</b>");
-        }
-        else
-        {
-            sb.AppendLine($"📈 <b>Stats History &amp; Trends:</b> <a href=\"{packLink}\">{safeTitle}</a>");
-            sb.AppendLine($"• Saved snapshots: <code>{chronologicalHistory.Count}</code>");
-            sb.AppendLine($"• Current: Used <b>{FormatNumber(pack.AllTimeUsed)}</b> · Installed <b>{FormatNumber(pack.AllTimeInstalled)}</b> · Deleted <b>{FormatNumber(pack.AllTimeDeleted)}</b>");
-        }
+        sb.AppendLine(Localization.Format(
+            "HistoryHeader",
+            languageCode,
+            packLink,
+            safeTitle,
+            chronologicalHistory.Count,
+            FormatNumber(pack.AllTimeUsed),
+            FormatNumber(pack.AllTimeInstalled),
+            FormatNumber(pack.AllTimeDeleted)));
 
         if (chronologicalHistory.Count < 2)
         {
             sb.AppendLine();
-            sb.Append(lang == BotLanguage.UA
-                ? "ℹ️ Для побудови трендів потрібно щонайменше 2 записані оновлення статистики. Перешліть звіт від @Stickers, щоб накопичити історію."
-                : "ℹ️ At least 2 recorded stats updates are needed to calculate trends. Forward @Stickers reports to build history.");
+            sb.Append(Localization.Get("HistoryMinSnapshots", languageCode));
             return sb.ToString();
         }
 
@@ -175,16 +177,14 @@ public static class StickerStatsFormatter
         if (weekly is not null)
         {
             sb.AppendLine();
-            var label = lang == BotLanguage.UA ? "📅 <b>За 7 днів (тиждень):</b>" : "📅 <b>7-Day (Weekly) Growth:</b>";
-            sb.AppendLine(label);
+            sb.AppendLine(Localization.Get("HistoryWeeklyLabel", languageCode));
             sb.AppendLine($"• Used: {FormatDiff(weekly.UsedDelta)} · Installed: {FormatDiff(weekly.InstalledDelta)} · Deleted: {FormatDiff(weekly.DeletedDelta, false)}");
         }
 
         if (monthly is not null)
         {
             sb.AppendLine();
-            var label = lang == BotLanguage.UA ? "🗓 <b>За 30 днів (місяць):</b>" : "🗓 <b>30-Day (Monthly) Growth:</b>";
-            sb.AppendLine(label);
+            sb.AppendLine(Localization.Get("HistoryMonthlyLabel", languageCode));
             sb.AppendLine($"• Used: {FormatDiff(monthly.UsedDelta)} · Installed: {FormatDiff(monthly.InstalledDelta)} · Deleted: {FormatDiff(monthly.DeletedDelta, false)}");
         }
 
@@ -196,12 +196,11 @@ public static class StickerStatsFormatter
         if (!string.IsNullOrEmpty(sparkline))
         {
             sb.AppendLine();
-            var sparkLabel = lang == BotLanguage.UA ? "📊 <b>Тренд Used:</b>" : "📊 <b>Used Trend:</b>";
-            sb.AppendLine($"{sparkLabel} <code>{sparkline}</code>");
+            sb.AppendLine($"{Localization.Get("HistorySparkLabel", languageCode)} <code>{sparkline}</code>");
         }
 
         sb.AppendLine();
-        sb.AppendLine(lang == BotLanguage.UA ? "🕒 <b>Останні знімки:</b>" : "🕒 <b>Recent snapshots:</b>");
+        sb.AppendLine(Localization.Get("HistoryRecentLabel", languageCode));
         var recent = chronologicalHistory
             .Reverse()
             .Take(5)

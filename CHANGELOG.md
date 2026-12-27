@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Dedicated `/language` Command & Pluggable JSON Localization (`strings/*.json`)**:
+  - Replaced hardcoded dictionaries in `Localization.cs` with `LocalizationCatalog` auto-discovering UTF-8 JSON locale files from `strings/` (`strings/uk.json`, `strings/en.json`, plus configurable `BotSettings.StringsDirectory`), supporting optional `_meta` metadata (`code`, `name`, `nativeName`, `flag`, `order`), English fallback for missing keys, and safe skipping of malformed JSON files with startup warning logs.
+  - Added `UserSettings.LanguageCode` (ISO string) and SQLite `LanguageCode` column with automatic idempotent `ALTER TABLE` + backfill migration from legacy `BotLanguage` integers (`0 → uk`, `1 → en`).
+  - Added standalone `/language` command with a dynamic 2-column inline language picker generated from `Localization.AvailableLocales`, confirmation toast (`LangChangedToast`), and `Close` button; `/settings` → **Language** shares the same dynamic picker with `Back`.
+  - Moved `/cancel`, `/stats`, `StickerStatsFormatter.FormatHistoryReport`, and `StickerStatsSchedulerService` reminder messages into JSON locale files.
+  - Added xUnit validation tests for key parity, `{0}` placeholder matching, custom locale auto-discovery/fallback/malformed JSON handling, and legacy SQLite `LanguageCode` migration.
 - **Sticker Pack Statistics & Channel Manager Enhancements**:
   - **Multi-Channel Support**: Rebuilt `UserChannels` schema with composite `PRIMARY KEY (UserId, ChannelId)` (automatic transactional SQLite migration), added `GetUserChannels` / `RemoveUserChannel`, channel selection in `/addpack` when multiple channels are active, and a **Channels** management screen inside `/packs`.
   - **Edit Existing Pack Settings**: Added **Edit Settings** menu on the `/packs` Action Card to update reminder frequency (`Monthly` / `Daily` / `Every 12h` / `Custom hours` / `Manual`), creation date, linked channel post ID (or create a new post), and linked channel (when multiple channels exist) without deleting the pack.

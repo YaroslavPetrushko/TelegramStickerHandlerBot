@@ -124,6 +124,7 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         reloadedSvc.ResetSettings(42, preserveLanguage: true);
         var afterReset = reloadedSvc.GetSettings(42);
         Assert.Equal(BotLanguage.ENG, afterReset.Language);
+        Assert.Equal("en", afterReset.LanguageCode);
         Assert.True(afterReset.IsWhitelisted);
         Assert.Equal(VideoCompressionCategory.UpTo3s, afterReset.CompressionCategory);
         Assert.Equal(VideoCompressionMode.Adaptive, afterReset.CompressionMode);
@@ -139,6 +140,35 @@ public sealed class UserSettingsAndQueueTests : IDisposable
         Assert.Equal(AspectRatioPreset.Original, afterReset.AspectRatio);
         Assert.Equal(BotWorkMode.Sticker, afterReset.WorkMode);
         Assert.True(reloadedSvc.GetGlobalStats().ContainsKey("ImagesUpscaled"));
+
+        // Custom ISO LanguageCode (e.g., "fr") persists across reloads & reset
+        reloadedSvc.UpdateSettings(42, s => s.LanguageCode = "fr");
+        var customLangSvc = new UserSettingsService(NullLogger<UserSettingsService>.Instance, _dbPath);
+        Assert.Equal("fr", customLangSvc.GetSettings(42).LanguageCode);
+        Assert.Equal(BotLanguage.ENG, customLangSvc.GetSettings(42).Language);
+        customLangSvc.ResetSettings(42, preserveLanguage: true);
+        Assert.Equal("fr", customLangSvc.GetSettings(42).LanguageCode);
+    }
+
+    [Fact]
+    public void UserSettingsService_MigratesLegacyIntegerLanguage_ToLanguageCode()
+    {
+        var _ = new UserSettingsService(NullLogger<UserSettingsService>.Instance, _dbPath);
+        using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            conn.Open();
+            using var cmd = new SqliteCommand(
+                """
+                INSERT INTO UserSettings (UserId, Corners, Language, ReformatStickers, RemoveGifBackground, LanguageCode)
+                VALUES (201, 0, 0, 1, 0, ''), (202, 0, 1, 1, 0, '');
+                """,
+                conn);
+            Assert.Equal(2, cmd.ExecuteNonQuery());
+        }
+
+        var migratedSvc = new UserSettingsService(NullLogger<UserSettingsService>.Instance, _dbPath);
+        Assert.Equal("uk", migratedSvc.GetSettings(201).LanguageCode);
+        Assert.Equal("en", migratedSvc.GetSettings(202).LanguageCode);
     }
 
     [Fact]

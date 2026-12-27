@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
 using TelegramHandlerBot.Services;
@@ -34,6 +35,25 @@ builder.Services.AddHostedService<BotBackgroundService>();
 builder.Services.AddHostedService<StickerStatsSchedulerService>();
 
 var host = builder.Build();
+var startupLogger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
+var botSettings = host.Services.GetRequiredService<IOptions<BotSettings>>().Value;
+if (!string.IsNullOrWhiteSpace(botSettings.StringsDirectory))
+{
+    Localization.Reload(botSettings.StringsDirectory);
+}
+
+var loadedCodes = string.Join(", ", Localization.AvailableLocales.Select(l => l.Code));
+startupLogger.LogInformation(
+    "Loaded {Count} locale(s) ({Locales}) from {Directory}.",
+    Localization.AvailableLocales.Count,
+    loadedCodes,
+    Localization.SourceDirectory ?? "<none>");
+
+foreach (var loadError in Localization.LoadErrors)
+{
+    startupLogger.LogWarning("Localization load issue: {Error}", loadError);
+}
+
 await host.Services.GetRequiredService<FFmpegBootstrapper>().EnsureAvailableAsync();
 await host.Services.GetRequiredService<UpscalerBootstrapper>().EnsureAvailableAsync();
 await host.RunAsync();

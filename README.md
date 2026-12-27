@@ -92,6 +92,7 @@ Powered by **FFmpeg**, **Real-ESRGAN ncnn-vulkan**, and **SQLite**, with a fully
 ├── scripts/
 │   ├── ensure-ffmpeg.ps1            # Standalone downloader/updater for shared FFmpeg
 │   └── ensure-upscaler.ps1          # Standalone downloader for Real-ESRGAN (Vulkan)
+├── strings/                         # Auto-discovered JSON localization files (uk.json, en.json, ...)
 ├── tools/                           # Shared auto-managed binaries (gitignored)
 │   ├── ffmpeg/win-x64/              # FFmpeg full_build-shared + ffmpeg-manifest.json
 │   └── realesrgan/win-x64/          # realesrgan-ncnn-vulkan.exe + models/
@@ -162,7 +163,8 @@ dotnet run
 | Command | Description |
 | :--- | :--- |
 | `/start` | Start the bot and view usage instructions. |
-| `/settings` | Open the Sticker Mode settings menu (compression, rounding, chroma key, effects, formats, aspect ratio, language). |
+| `/settings` | Open the active mode settings menu (Sticker Mode or Upscale Mode). |
+| `/language` | Open the standalone language selector menu (auto-populated from `strings/*.json`). |
 | `/sticker` | Create a sticker from replied or captioned media using your settings (works in groups and private chats). |
 | `/upscale` | Open the AI Upscale & Restoration Mode menu (`1x`/`2x`), or upscale a replied/captioned image directly. |
 | `/packs` | Manage tracked sticker packs, edit pack settings, view trends, and manage linked channels. |
@@ -187,3 +189,14 @@ dotnet run
 3. **Receive Reminders**: A background scheduler sends consolidated reminders when updates are due.
 4. **Sync Reports**: Forward the `/packstats` reply from `@Stickers` directly to the bot (or use `/setstats`). The bot computes deltas, records history, and edits the channel post automatically.
 5. **Analyze & Edit**: Use `/packs` or `/packhistory` to inspect 7-day / 30-day trends, edit reminder frequency/date/post/channel, or unlink channels and packs.
+
+---
+
+## 🌐 Adding a New Language (`strings/*.json`)
+
+The bot automatically discovers all `*.json` files inside `strings/` at startup (or from the custom `Telegram:StringsDirectory` path in `appsettings.json`). To contribute a new language (e.g. French):
+
+1. Copy `strings/en.json` to `strings/fr.json`.
+2. Update the `_meta` block (`code`, `name`, `nativeName`, `flag`, `order`) and translate the values inside `"strings"`.
+3. Keep all `{0}` / `{1}` placeholders and Telegram HTML tags (`<b>`, `<code>`, `<a href="...">`) intact. Missing keys automatically fall back to English (`en`).
+4. Run `dotnet test` — automated tests verify JSON syntax, key parity, placeholder matching, and HTML well-formedness across every locale file.

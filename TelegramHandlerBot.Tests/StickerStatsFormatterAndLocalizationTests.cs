@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using TelegramHandlerBot.Services;
 
@@ -58,11 +59,16 @@ public class StickerStatsFormatterAndLocalizationTests
     }
 
     [Fact]
-    public void AllHtmlLocalizationTemplates_ProduceValidHtml_InBothLanguages()
+    public void AllHtmlLocalizationTemplates_ProduceValidHtml_InAllLoadedLocales()
     {
+        Assert.Empty(Localization.LoadErrors);
+        Assert.True(Localization.IsAvailable("uk"));
+        Assert.True(Localization.IsAvailable("en"));
+        Assert.True(Localization.AvailableLocales.Count >= 2);
+
         object[] escapedArgs =
         [
-            StickerStatsFormatter.EscapeHtml("UA & ENG"),
+            StickerStatsFormatter.EscapeHtml("UA &amp; ENG"),
             StickerStatsFormatter.EscapeHtml("WebM - 3s - 1x"),
             StickerStatsFormatter.EscapeHtml("Adaptive"),
             StickerStatsFormatter.EscapeHtml("16:9"),
@@ -75,27 +81,112 @@ public class StickerStatsFormatterAndLocalizationTests
 
         foreach (var key in Localization.HtmlTemplateKeys)
         {
-            foreach (var lang in Enum.GetValues<BotLanguage>())
+            foreach (var locale in Localization.AvailableLocales)
             {
-                var rendered = Localization.Format(key, lang, escapedArgs);
+                var rendered = Localization.Format(key, locale.Code, escapedArgs);
                 var ex = Record.Exception(() => XElement.Parse($"<root>{rendered}</root>"));
-                Assert.True(ex is null, $"Invalid HTML in Localization key '{key}' ({lang}): {ex?.Message}\n{rendered}");
+                Assert.True(ex is null, $"Invalid HTML in Localization key '{key}' ({locale.Code}): {ex?.Message}\n{rendered}");
                 Assert.DoesNotMatch(@"\{\d+\}", rendered);
             }
         }
     }
 
     [Fact]
+    public void AllLocaleFiles_HaveCompleteKeyParity_AndMatchingPlaceholders()
+    {
+        Assert.Empty(Localization.LoadErrors);
+        var baseline = Localization.GetAllStrings("en");
+        Assert.NotEmpty(baseline);
+
+        var placeholderRegex = new Regex(@"\{[0-9]+(?::[^}]+)?\}", RegexOptions.Compiled);
+
+        foreach (var locale in Localization.AvailableLocales)
+        {
+            var dict = Localization.GetAllStrings(locale.Code);
+            var missingKeys = baseline.Keys.Except(dict.Keys, StringComparer.Ordinal).ToList();
+            var extraKeys = dict.Keys.Except(baseline.Keys, StringComparer.Ordinal).ToList();
+
+            Assert.True(missingKeys.Count == 0,
+                $"Locale '{locale.Code}' is missing keys: {string.Join(", ", missingKeys)}");
+            Assert.True(extraKeys.Count == 0,
+                $"Locale '{locale.Code}' has extra keys: {string.Join(", ", extraKeys)}");
+
+            foreach (var (key, baseValue) in baseline)
+            {
+                var expectedPlaceholders = placeholderRegex.Matches(baseValue)
+                    .Select(m => m.Value)
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(v => v, StringComparer.Ordinal)
+                    .ToList();
+                var actualPlaceholders = placeholderRegex.Matches(dict[key])
+                    .Select(m => m.Value)
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(v => v, StringComparer.Ordinal)
+                    .ToList();
+
+                Assert.True(expectedPlaceholders.SequenceEqual(actualPlaceholders),
+                    $"Placeholder mismatch in key '{key}' for locale '{locale.Code}': expected [{string.Join(", ", expectedPlaceholders)}], got [{string.Join(", ", actualPlaceholders)}]");
+            }
+        }
+    }
+
+    [Fact]
+    public void LocalizationCatalog_AutoDiscoversCustomJsonLocale_FallsBackToEnglish_AndHandlesMalformedJson()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tgbot-locales-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, "en.json"), """
+                {
+                  "_meta": { "code": "en", "name": "English", "nativeName": "English", "flag": "🇬🇧", "order": 2 },
+                  "strings": {
+                    "Greeting": "Hello {0}!",
+                    "FallbackOnly": "English fallback"
+                  }
+                }
+                """);
+
+            File.WriteAllText(Path.Combine(tempDir, "fr.json"), """
+                {
+                  "_meta": { "code": "fr", "name": "French", "nativeName": "Français", "flag": "🇫🇷", "order": 1 },
+                  "strings": {
+                    "Greeting": "Bonjour {0}!"
+                  }
+                }
+                """);
+
+            File.WriteAllText(Path.Combine(tempDir, "broken.json"), "{ invalid json !!!");
+
+            var catalog = LocalizationCatalog.LoadFromDirectory(tempDir);
+
+            Assert.Equal(["fr", "en"], catalog.AvailableLocales.Select(l => l.Code));
+            Assert.Equal("Français 🇫🇷", catalog.GetLocaleDisplayName("fr"));
+            Assert.Equal("Bonjour Alice!", catalog.Format("Greeting", "fr", "Alice"));
+            Assert.Equal("English fallback", catalog.Get("FallbackOnly", "fr"));
+            Assert.Equal("[MissingKey]", catalog.Get("MissingKey", "fr"));
+            Assert.Equal("uk", Localization.NormalizeCode("ua"));
+            Assert.Equal("en", Localization.NormalizeCode("eng"));
+            Assert.Single(catalog.LoadErrors);
+            Assert.Contains("broken.json", catalog.LoadErrors[0]);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { /* best effort */ }
+        }
+    }
+
+    [Fact]
     public void CornerLabels_AndAspectRatioButton_MatchExpectedValues()
     {
-        foreach (var lang in Enum.GetValues<BotLanguage>())
+        foreach (var locale in Localization.AvailableLocales.Where(l => l.Code is "uk" or "en"))
         {
-            Assert.Contains("32px", Localization.Get("CornersSmall", lang));
-            Assert.Contains("64px", Localization.Get("CornersMedium", lang));
-            Assert.Contains("128px", Localization.Get("CornersLarge", lang));
+            Assert.Contains("32px", Localization.Get("CornersSmall", locale.Code));
+            Assert.Contains("64px", Localization.Get("CornersMedium", locale.Code));
+            Assert.Contains("128px", Localization.Get("CornersLarge", locale.Code));
         }
 
-        Assert.Contains("Пропорції", Localization.Get("BtnAspectRatio", BotLanguage.UA));
+        Assert.Contains("Пропорції", Localization.Get("BtnAspectRatio", "uk"));
     }
 
     [Fact]

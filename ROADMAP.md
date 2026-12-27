@@ -52,8 +52,8 @@ This roadmap outlines planned features, technical improvements, and architectura
     - Output sent as uncompressed document (`SendDocument`, `PNG`/`WebP`, with `disableContentTypeDetection: true` and 48 MB PNG→WebP fallback).
 
 ### 🌐 Localization & UX
-- [ ] **Dedicated `/language` command**: Standalone `/language` command sending an inline language picker message (ENG / UA, and any future locales) without navigating through `/settings`.
-- [ ] **Pluggable JSON-based localization (`strings/*.json` / `locales/*.json`)**: Replace hardcoded `Localization.cs` dictionaries with auto-discovered JSON locale files so contributors can add a new language (e.g., `strings/fr.json`) with zero C# changes. Includes ISO language code persistence in SQLite (`LanguageCode` string with automatic migration from legacy `BotLanguage` enum integers), English key fallback, dynamic language selector UI, and xUnit validation tests for key parity, `{0}` placeholders, and well-formed Telegram HTML.
+- [x] **Dedicated `/language` command**: Standalone `/language` command sending an inline language picker message (ENG / UA, and any future locales) without navigating through `/settings`.
+- [x] **Pluggable JSON-based localization (`strings/*.json` / `locales/*.json`)**: Replace hardcoded `Localization.cs` dictionaries with auto-discovered JSON locale files so contributors can add a new language (e.g., `strings/fr.json`) with zero C# changes. Includes ISO language code persistence in SQLite (`LanguageCode` string with automatic migration from legacy `BotLanguage` enum integers), English key fallback, dynamic language selector UI, and xUnit validation tests for key parity, `{0}` placeholders, and well-formed Telegram HTML.
 
 ---
 

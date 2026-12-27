@@ -88,28 +88,19 @@ public class StickerStatsSchedulerService : BackgroundService
                     var packLink = $"https://t.me/addstickers/{Uri.EscapeDataString(pack.ShortName)}";
                     var safeShortName = StickerStatsFormatter.EscapeHtml(pack.ShortName);
 
-                    var reminderText = settings.Language == BotLanguage.UA
-                        ? $"⏰ <b>Час оновити статистику стікерпака!</b>\n\n" +
-                          $"• Пак: <a href=\"{packLink}\">{safeTitle}</a>\n" +
-                          $"• Коротке ім'я: <code>{safeShortName}</code>\n\n" +
-                          $"👉 <b>Що потрібно зробити:</b>\n" +
-                          $"1. Натисніть кнопку нижче, щоб перейти до @Stickers\n" +
-                          $"2. Надішліть команду <code>/packstats</code> та оберіть <code>{safeShortName}</code>\n" +
-                          $"3. Перешліть отримане повідомлення зі статистикою сюди — бот автоматично оновить пост у каналі!"
-                        : $"⏰ <b>Time to update sticker pack statistics!</b>\n\n" +
-                          $"• Pack: <a href=\"{packLink}\">{safeTitle}</a>\n" +
-                          $"• Short name: <code>{safeShortName}</code>\n\n" +
-                          $"👉 <b>What to do:</b>\n" +
-                          $"1. Click the button below to open @Stickers\n" +
-                          $"2. Send <code>/packstats</code> and select <code>{safeShortName}</code>\n" +
-                          $"3. Forward the response message here — the bot will update the channel post automatically!";
+                    var reminderText = Localization.Format(
+                        "ReminderSinglePack",
+                        settings.LanguageCode,
+                        packLink,
+                        safeTitle,
+                        safeShortName);
 
                     var keyboard = new InlineKeyboardMarkup(new[]
                     {
                         new[]
                         {
                             InlineKeyboardButton.WithUrl(
-                                settings.Language == BotLanguage.UA ? "🤖 Відкрити @Stickers" : "🤖 Open @Stickers",
+                                Localization.Get("BtnOpenStickersBot", settings.LanguageCode),
                                 "https://t.me/Stickers")
                         }
                     });
@@ -126,52 +117,25 @@ public class StickerStatsSchedulerService : BackgroundService
                 {
                     // Consolidated multi-pack reminder
                     var sb = new StringBuilder();
-
-                    if (settings.Language == BotLanguage.UA)
+                    sb.AppendLine(Localization.Get("ReminderMultiHeader", settings.LanguageCode));
+                    sb.AppendLine();
+                    for (int i = 0; i < packs.Count; i++)
                     {
-                        sb.AppendLine("⏰ <b>Час оновити статистику ваших стікерпаків!</b>");
-                        sb.AppendLine();
-                        sb.AppendLine("Настав запланований час для оновлення статистики наступних наборів:");
-                        for (int i = 0; i < packs.Count; i++)
-                        {
-                            var p = packs[i];
-                            var safeTitle = StickerStatsFormatter.EscapeHtml(
-                                string.IsNullOrWhiteSpace(p.Title) ? p.ShortName : p.Title);
-                            var pLink = $"https://t.me/addstickers/{Uri.EscapeDataString(p.ShortName)}";
-                            sb.AppendLine($"{i + 1}. <a href=\"{pLink}\">{safeTitle}</a> — <code>{StickerStatsFormatter.EscapeHtml(p.ShortName)}</code>");
-                        }
-                        sb.AppendLine();
-                        sb.AppendLine("👉 <b>Що потрібно зробити:</b>");
-                        sb.AppendLine("1. Натисніть кнопку нижче, щоб відкрити @Stickers.");
-                        sb.AppendLine("2. Для кожного паку надішліть <code>/packstats</code> та виберіть його зі списку.");
-                        sb.AppendLine("3. По черзі перешліть отримані відповіді сюди — бот автоматично розпізнає кожен пак і оновить відповідні пости у вашому каналі!");
+                        var p = packs[i];
+                        var safeTitle = StickerStatsFormatter.EscapeHtml(
+                            string.IsNullOrWhiteSpace(p.Title) ? p.ShortName : p.Title);
+                        var pLink = $"https://t.me/addstickers/{Uri.EscapeDataString(p.ShortName)}";
+                        sb.AppendLine($"{i + 1}. <a href=\"{pLink}\">{safeTitle}</a> — <code>{StickerStatsFormatter.EscapeHtml(p.ShortName)}</code>");
                     }
-                    else
-                    {
-                        sb.AppendLine("⏰ <b>Time to update your sticker pack statistics!</b>");
-                        sb.AppendLine();
-                        sb.AppendLine("Scheduled update time has arrived for the following sticker packs:");
-                        for (int i = 0; i < packs.Count; i++)
-                        {
-                            var p = packs[i];
-                            var safeTitle = StickerStatsFormatter.EscapeHtml(
-                                string.IsNullOrWhiteSpace(p.Title) ? p.ShortName : p.Title);
-                            var pLink = $"https://t.me/addstickers/{Uri.EscapeDataString(p.ShortName)}";
-                            sb.AppendLine($"{i + 1}. <a href=\"{pLink}\">{safeTitle}</a> — <code>{StickerStatsFormatter.EscapeHtml(p.ShortName)}</code>");
-                        }
-                        sb.AppendLine();
-                        sb.AppendLine("👉 <b>What to do:</b>");
-                        sb.AppendLine("1. Click the button below to open @Stickers.");
-                        sb.AppendLine("2. For each pack, send <code>/packstats</code> and select it from the list.");
-                        sb.AppendLine("3. Forward each response here — the bot will recognize each pack and update your channel posts!");
-                    }
+                    sb.AppendLine();
+                    sb.Append(Localization.Get("ReminderMultiFooter", settings.LanguageCode));
 
                     var keyboard = new InlineKeyboardMarkup(new[]
                     {
                         new[]
                         {
                             InlineKeyboardButton.WithUrl(
-                                settings.Language == BotLanguage.UA ? "🤖 Відкрити @Stickers" : "🤖 Open @Stickers",
+                                Localization.Get("BtnOpenStickersBot", settings.LanguageCode),
                                 "https://t.me/Stickers")
                         }
                     });

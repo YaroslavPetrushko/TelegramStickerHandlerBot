@@ -20,7 +20,7 @@
     <ItemGroup>
       <Compile Remove="TelegramHandlerBot.Core\**;TelegramHandlerBot.Tests\**" />
       <EmbeddedResource Remove="TelegramHandlerBot.Core\**;TelegramHandlerBot.Tests\**" />
-      <None Remove="TelegramHandlerBot.Core\**;TelegramHandlerBot.Tests\**;scripts\**" />
+      <None Remove="TelegramHandlerBot.Core\**;TelegramHandlerBot.Tests\**;scripts\**;strings\**" />
     </ItemGroup>
 
     <ItemGroup>

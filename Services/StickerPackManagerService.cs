@@ -1539,7 +1539,7 @@ public class StickerPackManagerService
     {
         var settings = _userSettingsService.GetSettings(userId);
         var history = _userSettingsService.GetPackStatsHistory(pack.Id, limit: 60);
-        var reportHtml = StickerStatsFormatter.FormatHistoryReport(pack, history, settings.Language);
+        var reportHtml = StickerStatsFormatter.FormatHistoryReport(pack, history, settings.LanguageCode);
 
         var keyboard = new InlineKeyboardMarkup([
             [

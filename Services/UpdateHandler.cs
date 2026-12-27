@@ -112,7 +112,7 @@ public class UpdateHandler
         {
             if (text.StartsWith("/start"))
             {
-                await SendInstructionsAsync(chatId, settings.Language, cancellationToken);
+                await SendInstructionsAsync(chatId, settings.LanguageCode, cancellationToken);
 
                 return;
             }
@@ -159,33 +159,32 @@ public class UpdateHandler
                 return;
             }
 
+            if (text.StartsWith("/language"))
+            {
+                if (userId > 0)
+                {
+                    await SendLanguageMenuAsync(chatId, userId, null, cancellationToken, replyToMessageId: message.Id, ownerUserId: userId, isStandalone: true);
+                }
+                return;
+            }
+
             if (text.StartsWith("/cancel"))
             {
                 var userQueue = userId > 0 && _userQueues.TryGetValue(userId, out var q) ? q : null;
                 var queueCancelled = userQueue != null && userQueue.CancelActiveAndPending();
                 var sessionCancelled = userId > 0 && _packManager.CancelActiveSession(userId);
 
-                string responseText;
-                if (queueCancelled && sessionCancelled)
-                    responseText = settings.Language == BotLanguage.UA
-                        ? "✅ Поточну чергу та активну сесію скасовано."
-                        : "✅ Current queue and active session have been cancelled.";
-                else if (queueCancelled)
-                    responseText = settings.Language == BotLanguage.UA
-                        ? "✅ Поточну чергу скасовано."
-                        : "✅ Current queue has been cancelled.";
-                else if (sessionCancelled)
-                    responseText = settings.Language == BotLanguage.UA
-                        ? "✅ Активну сесію налаштування стікерпака / статистики скасовано."
-                        : "✅ Active sticker pack / stats session has been cancelled.";
-                else
-                    responseText = settings.Language == BotLanguage.UA
-                        ? "ℹ️ У вас немає активних завдань або сесій для скасування."
-                        : "ℹ️ You have no active tasks or sessions to cancel.";
+                var responseKey = (queueCancelled, sessionCancelled) switch
+                {
+                    (true, true) => "CancelQueueAndSession",
+                    (true, false) => "CancelQueueOnly",
+                    (false, true) => "CancelSessionOnly",
+                    _ => "CancelNothing"
+                };
 
                 await _bot.SendMessage(
                     chatId,
-                    responseText,
+                    Localization.Get(responseKey, settings.LanguageCode),
                     replyParameters: new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
                 );
@@ -215,19 +214,14 @@ public class UpdateHandler
                 else
                     volumeText = $"{mb:F2} MB";
 
-                var statsText = settings.Language == BotLanguage.UA
-                    ? $"📊 <b>Загальна статистика бота:</b>\n\n" +
-                      $"• Отримано медіа: {mediaReceived}\n" +
-                      $"• Створено стікерів (з медіа): {stickersCreated}\n" +
-                      $"• Реформатовано стікерів: {stickersReformatted}\n" +
-                      $"• Збільшено зображень (Upscale): {imagesUpscaled}\n" +
-                      $"• Обсяг оброблених файлів: {volumeText}"
-                    : $"📊 <b>Global Bot Statistics:</b>\n\n" +
-                      $"• Media received: {mediaReceived}\n" +
-                      $"• Stickers created (from media): {stickersCreated}\n" +
-                      $"• Stickers reformatted: {stickersReformatted}\n" +
-                      $"• Images upscaled: {imagesUpscaled}\n" +
-                      $"• Processed files volume: {volumeText}";
+                var statsText = Localization.Format(
+                    "StatsSummary",
+                    settings.LanguageCode,
+                    mediaReceived,
+                    stickersCreated,
+                    stickersReformatted,
+                    imagesUpscaled,
+                    StickerStatsFormatter.EscapeHtml(volumeText));
 
                 await _bot.SendMessage(
                     chatId,
@@ -413,13 +407,13 @@ public class UpdateHandler
                     new[]
                     {
                         InlineKeyboardButton.WithCallbackData(
-                            Localization.Get("BtnSwitchToStickers", settings.Language),
+                            Localization.Get("BtnSwitchToStickers", settings.LanguageCode),
                             $"ups_mode:sticker:{userId}")
                     }
                 });
                 await _bot.SendMessage(
                     chatId,
-                    Localization.Get("UpscaleImagesOnlyWarning", settings.Language),
+                    Localization.Get("UpscaleImagesOnlyWarning", settings.LanguageCode),
                     replyMarkup: switchKeyboard,
                     replyParameters: new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
@@ -429,7 +423,7 @@ public class UpdateHandler
 
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("FallbackPrompt", settings.Language),
+                Localization.Get("FallbackPrompt", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -440,7 +434,7 @@ public class UpdateHandler
         {
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("AnimatedStickerWarning", settings.Language),
+                Localization.Get("AnimatedStickerWarning", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -452,7 +446,7 @@ public class UpdateHandler
         {
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("ErrorFileTooLarge", settings.Language),
+                Localization.Get("ErrorFileTooLarge", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -516,7 +510,7 @@ public class UpdateHandler
         if (isFull)
             await _bot.SendMessage(
                 queueItem.ChatId,
-                Localization.Get("QueueFull", settings.Language),
+                Localization.Get("QueueFull", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = queueItem.MessageId },
                 cancellationToken: cancellationToken
             );
@@ -573,14 +567,14 @@ public class UpdateHandler
 
             progressMessage = await _bot.SendMessage(
                 chatId,
-                Localization.Get("UpscaleProcessing", settings.Language),
+                Localization.Get("UpscaleProcessing", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = messageId },
                 cancellationToken: cancellationToken
             );
 
             var file = await _bot.GetFile(fileId, cancellationToken);
             if (string.IsNullOrEmpty(file.FilePath))
-                throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
+                throw new Exception(Localization.Get("ErrorDownloadPath", settings.LanguageCode));
 
             if (file.FileSize.HasValue)
                 _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
@@ -666,7 +660,7 @@ public class UpdateHandler
         }
         catch (UpscaleInputTooLargeException tooLargeEx)
         {
-            var msg = Localization.Format("UpscaleInputTooLarge", settings.Language,
+            var msg = Localization.Format("UpscaleInputTooLarge", settings.LanguageCode,
                 tooLargeEx.Width, tooLargeEx.Height, tooLargeEx.MaxDimension);
             if (progressMessage != null)
             {
@@ -680,7 +674,7 @@ public class UpdateHandler
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error upscaling image for chat {ChatId}, message {MessageId}", chatId, messageId);
-            var errorUserMsg = Localization.Format("ErrorProcessing", settings.Language, ex.Message);
+            var errorUserMsg = Localization.Format("ErrorProcessing", settings.LanguageCode, ex.Message);
             if (progressMessage != null)
             {
                 try { await _bot.EditMessageText(chatId, progressMessage.Id, errorUserMsg, cancellationToken: cancellationToken); } catch { }
@@ -718,7 +712,7 @@ public class UpdateHandler
 
             progressMessage = await _bot.SendMessage(
                 chatId,
-                Localization.Get("Processing", settings.Language),
+                Localization.Get("Processing", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = messageId },
                 cancellationToken: cancellationToken
             );
@@ -726,7 +720,7 @@ public class UpdateHandler
             var file = await _bot.GetFile(fileId, cancellationToken);
 
             if (string.IsNullOrEmpty(file.FilePath))
-                throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
+                throw new Exception(Localization.Get("ErrorDownloadPath", settings.LanguageCode));
 
             if (file.FileSize.HasValue) _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
 
@@ -999,7 +993,7 @@ public class UpdateHandler
         {
             _logger.LogError(ex, "Error processing sticker for chat {ChatId}, message {MessageId}", chatId, messageId);
 
-            var errorUserMsg = Localization.Format("ErrorProcessing", settings.Language, ex.Message);
+            var errorUserMsg = Localization.Format("ErrorProcessing", settings.LanguageCode, ex.Message);
 
             if (progressMessage != null)
                 try
@@ -1047,7 +1041,7 @@ public class UpdateHandler
 
             progressMessage = await _bot.SendMessage(
                 chatId,
-                Localization.Get("Processing", settings.Language),
+                Localization.Get("Processing", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = messageId },
                 cancellationToken: cancellationToken
             );
@@ -1062,7 +1056,7 @@ public class UpdateHandler
                 var file = await _bot.GetFile(sticker.FileId, cancellationToken);
 
                 if (string.IsNullOrEmpty(file.FilePath))
-                    throw new Exception(Localization.Get("ErrorDownloadPath", settings.Language));
+                    throw new Exception(Localization.Get("ErrorDownloadPath", settings.LanguageCode));
 
                 if (file.FileSize.HasValue) _userSettingsService.IncrementStat("ProcessedBytes", file.FileSize.Value);
 
@@ -1163,7 +1157,7 @@ public class UpdateHandler
             _logger.LogError(ex, "Error fetching original sticker for chat {ChatId}, message {MessageId}", chatId,
                 messageId);
 
-            var errorUserMsg = Localization.Format("ErrorProcessing", settings.Language, ex.Message);
+            var errorUserMsg = Localization.Format("ErrorProcessing", settings.LanguageCode, ex.Message);
 
             if (progressMessage != null)
                 try
@@ -1210,9 +1204,9 @@ public class UpdateHandler
         }
     }
 
-    private async Task SendInstructionsAsync(long chatId, BotLanguage language, CancellationToken cancellationToken)
+    private async Task SendInstructionsAsync(long chatId, string languageCode, CancellationToken cancellationToken)
     {
-        var instructions = Localization.Get("Welcome", language);
+        var instructions = Localization.Get("Welcome", languageCode);
 
         await _bot.SendMessage(
             chatId,
@@ -1366,7 +1360,7 @@ public class UpdateHandler
         {
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("UpscaleImagesOnlyWarning", settings.Language),
+                Localization.Get("UpscaleImagesOnlyWarning", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -1377,7 +1371,7 @@ public class UpdateHandler
         {
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("ErrorFileTooLarge", settings.Language),
+                Localization.Get("ErrorFileTooLarge", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -1424,7 +1418,7 @@ public class UpdateHandler
             {
                 await _bot.SendMessage(
                     chatId,
-                    Localization.Get("StickerReplyPrompt", settings.Language),
+                    Localization.Get("StickerReplyPrompt", settings.LanguageCode),
                     ParseMode.Html,
                     replyParameters: new ReplyParameters { MessageId = message.Id },
                     cancellationToken: cancellationToken
@@ -1438,7 +1432,7 @@ public class UpdateHandler
         {
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("StickerNoMediaInReply", settings.Language),
+                Localization.Get("StickerNoMediaInReply", settings.LanguageCode),
                 ParseMode.Html,
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
@@ -1450,7 +1444,7 @@ public class UpdateHandler
         {
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("AnimatedStickerWarning", settings.Language),
+                Localization.Get("AnimatedStickerWarning", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -1462,7 +1456,7 @@ public class UpdateHandler
         {
             await _bot.SendMessage(
                 chatId,
-                Localization.Get("ErrorFileTooLarge", settings.Language),
+                Localization.Get("ErrorFileTooLarge", settings.LanguageCode),
                 replyParameters: new ReplyParameters { MessageId = message.Id },
                 cancellationToken: cancellationToken
             );
@@ -1662,20 +1656,15 @@ public class UpdateHandler
     {
         var ownerId = ownerUserId ?? userId;
         var settings = _userSettingsService.GetSettings(ownerId);
-        var langValueText = settings.Language switch
-        {
-            BotLanguage.UA => "Українська 🇺🇦",
-            BotLanguage.ENG => "English 🇬🇧",
-            _ => "Unknown"
-        };
+        var langValueText = Localization.GetLocaleDisplayName(settings.LanguageCode);
 
         var cornersValueText = settings.Corners switch
         {
-            CornerRadius.None => Localization.Get("CornersNone", settings.Language),
-            CornerRadius.Small => Localization.Get("CornersSmall", settings.Language),
-            CornerRadius.Medium => Localization.Get("CornersMedium", settings.Language),
-            CornerRadius.Large => Localization.Get("CornersLarge", settings.Language),
-            CornerRadius.Circle => Localization.Get("CornersCircle", settings.Language),
+            CornerRadius.None => Localization.Get("CornersNone", settings.LanguageCode),
+            CornerRadius.Small => Localization.Get("CornersSmall", settings.LanguageCode),
+            CornerRadius.Medium => Localization.Get("CornersMedium", settings.LanguageCode),
+            CornerRadius.Large => Localization.Get("CornersLarge", settings.LanguageCode),
+            CornerRadius.Circle => Localization.Get("CornersCircle", settings.LanguageCode),
             _ => "Unknown"
         };
 
@@ -1698,23 +1687,23 @@ public class UpdateHandler
         var videoFmtName = settings.VideoFormat == VideoOutputFormat.Gif ? "GIF" : "WebM";
         var videoFormatValueText = $"{videoFmtName} - {compCatName} - {compSpeedName}";
         var reformatValueText = settings.ReformatStickers
-            ? Localization.Get("ReformatEnabled", settings.Language)
-            : Localization.Get("ReformatDisabled", settings.Language);
+            ? Localization.Get("ReformatEnabled", settings.LanguageCode)
+            : Localization.Get("ReformatDisabled", settings.LanguageCode);
 
         var bgColorText = settings.RemoveGifBackground switch
         {
-            GifBackground.None => Localization.Get("BgNone", settings.Language),
-            GifBackground.Black => Localization.Get("BgBlack", settings.Language),
-            GifBackground.White => Localization.Get("BgWhite", settings.Language),
-            GifBackground.Green => Localization.Get("BgGreen", settings.Language),
-            GifBackground.Blue => Localization.Get("BgBlue", settings.Language),
+            GifBackground.None => Localization.Get("BgNone", settings.LanguageCode),
+            GifBackground.Black => Localization.Get("BgBlack", settings.LanguageCode),
+            GifBackground.White => Localization.Get("BgWhite", settings.LanguageCode),
+            GifBackground.Green => Localization.Get("BgGreen", settings.LanguageCode),
+            GifBackground.Blue => Localization.Get("BgBlue", settings.LanguageCode),
             _ => "Unknown"
         };
         var tolText = settings.ChromaTolerance switch
         {
-            ChromaKeyTolerance.Medium => Localization.Get("TolMed", settings.Language),
-            ChromaKeyTolerance.High => Localization.Get("TolHigh", settings.Language),
-            _ => Localization.Get("TolLow", settings.Language)
+            ChromaKeyTolerance.Medium => Localization.Get("TolMed", settings.LanguageCode),
+            ChromaKeyTolerance.High => Localization.Get("TolHigh", settings.LanguageCode),
+            _ => Localization.Get("TolLow", settings.LanguageCode)
         };
         var removeBgValueText = settings.RemoveGifBackground == GifBackground.None
             ? bgColorText
@@ -1722,28 +1711,28 @@ public class UpdateHandler
 
         var effectValueText = settings.Effect switch
         {
-            VideoEffect.None => Localization.Get("EffNone", settings.Language),
-            VideoEffect.Crossfade => Localization.Get("EffCrossfade", settings.Language),
-            VideoEffect.Boomerang => Localization.Get("EffBoomerang", settings.Language),
-            VideoEffect.Reverse => Localization.Get("EffReverse", settings.Language),
-            VideoEffect.FreezeFrame => Localization.Get("EffFreezeFrame", settings.Language),
+            VideoEffect.None => Localization.Get("EffNone", settings.LanguageCode),
+            VideoEffect.Crossfade => Localization.Get("EffCrossfade", settings.LanguageCode),
+            VideoEffect.Boomerang => Localization.Get("EffBoomerang", settings.LanguageCode),
+            VideoEffect.Reverse => Localization.Get("EffReverse", settings.LanguageCode),
+            VideoEffect.FreezeFrame => Localization.Get("EffFreezeFrame", settings.LanguageCode),
             _ => "None"
         };
 
         string staticFormatValueText;
         if (!settings.StaticImageAsWebp)
         {
-            staticFormatValueText = Localization.Get("StaticFormatWebM", settings.Language);
+            staticFormatValueText = Localization.Get("StaticFormatWebM", settings.LanguageCode);
         }
         else
         {
-            staticFormatValueText = Localization.Get("StaticFormatWebP", settings.Language);
+            staticFormatValueText = Localization.Get("StaticFormatWebP", settings.LanguageCode);
             var tags = new List<string>();
             if (settings.StaticWebpAutoTrim) tags.Add("Trim");
             if (settings.WebpDelivery == StaticWebpDelivery.Document)
-                tags.Add(Localization.Get("StaticTagDoc", settings.Language));
+                tags.Add(Localization.Get("StaticTagDoc", settings.LanguageCode));
             else if (settings.WebpDelivery == StaticWebpDelivery.Both)
-                tags.Add(Localization.Get("StaticTagBoth", settings.Language));
+                tags.Add(Localization.Get("StaticTagBoth", settings.LanguageCode));
 
             if (tags.Count > 0)
                 staticFormatValueText = $"{staticFormatValueText} [{string.Join(", ", tags)}]";
@@ -1758,12 +1747,12 @@ public class UpdateHandler
             AspectRatioPreset.Portrait9x16 => "9:16",
             AspectRatioPreset.Portrait3x4 => "3:4",
             AspectRatioPreset.Portrait4x5 => "4:5",
-            _ => Localization.Get("ArOriginal", settings.Language)
+            _ => Localization.Get("ArOriginal", settings.LanguageCode)
         };
 
         var text = Localization.Format(
             "SettingsTitle",
-            settings.Language,
+            settings.LanguageCode,
             StickerStatsFormatter.EscapeHtml(langValueText),
             StickerStatsFormatter.EscapeHtml(videoFormatValueText),
             StickerStatsFormatter.EscapeHtml(compModeName),
@@ -1774,37 +1763,37 @@ public class UpdateHandler
             StickerStatsFormatter.EscapeHtml(effectValueText),
             StickerStatsFormatter.EscapeHtml(staticFormatValueText));
 
-        var reformatLabel = $"{Localization.Get("BtnReformat", settings.Language)}{(settings.ReformatStickers ? " ✅" : " ❌")}";
+        var reformatLabel = $"{Localization.Get("BtnReformat", settings.LanguageCode)}{(settings.ReformatStickers ? " ✅" : " ❌")}";
         var reformatCallback = $"set_val:ref:{(settings.ReformatStickers ? "off" : "on")}:{ownerId}";
-        var upscaleModeLabel = $"{Localization.Get("BtnUpscaleMode", settings.Language)}{(settings.WorkMode == BotWorkMode.Upscale ? " ✅" : "")}";
+        var upscaleModeLabel = $"{Localization.Get("BtnUpscaleMode", settings.LanguageCode)}{(settings.WorkMode == BotWorkMode.Upscale ? " ✅" : "")}";
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnCompression", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnCompression", settings.LanguageCode),
                     $"set_menu:compression:{ownerId}"),
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnCorners", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnCorners", settings.LanguageCode),
                     $"set_menu:corners:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(reformatLabel, reformatCallback),
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnAspectRatio", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnAspectRatio", settings.LanguageCode),
                     $"set_menu:aspect:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnRemoveBg", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnRemoveBg", settings.LanguageCode),
                     $"set_menu:removebg:{ownerId}"),
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnEffects", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnEffects", settings.LanguageCode),
                     $"set_menu:effects:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnVideoFormat", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnVideoFormat", settings.LanguageCode),
                     $"set_menu:vidfmt:{ownerId}"),
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnStaticFormat", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnStaticFormat", settings.LanguageCode),
                     $"set_menu:staticfmt:{ownerId}")
             },
             new[]
@@ -1813,19 +1802,19 @@ public class UpdateHandler
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnPacksChannel", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnPacksChannel", settings.LanguageCode),
                     $"set_menu:stickerpacks:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnLanguage", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnLanguage", settings.LanguageCode),
                     $"set_menu:language:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnResetDefaults", settings.Language),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnResetDefaults", settings.LanguageCode),
                     $"set_val:reset:{ownerId}"),
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.Language), $"set_close:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.LanguageCode), $"set_close:{ownerId}")
             }
         });
 
@@ -1880,34 +1869,34 @@ public class UpdateHandler
         };
 
         var summary = $"{compModeName} {compCatName} {compSpeedName}";
-        var text = Localization.Format("SubCompressionTitle", settings.Language, StickerStatsFormatter.EscapeHtml(summary));
+        var text = Localization.Format("SubCompressionTitle", settings.LanguageCode, StickerStatsFormatter.EscapeHtml(summary));
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             // Row 1: Category (Duration)
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnCmpUpTo3s", settings.Language)}{active3s}", $"set_val:cmp_cat:3:{ownerId}"),
+                    $"{Localization.Get("BtnCmpUpTo3s", settings.LanguageCode)}{active3s}", $"set_val:cmp_cat:3:{ownerId}"),
 
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnCmpUpTo10s", settings.Language)}{active10s}", $"set_val:cmp_cat:10:{ownerId}")
+                    $"{Localization.Get("BtnCmpUpTo10s", settings.LanguageCode)}{active10s}", $"set_val:cmp_cat:10:{ownerId}")
             },
             // Rows 2-4: Modes (1 per row for mobile readability)
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnCmpModeAdaptive", settings.Language)}{activeAdaptive}",
+                    $"{Localization.Get("BtnCmpModeAdaptive", settings.LanguageCode)}{activeAdaptive}",
                     $"set_val:cmp_mod:adaptive:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnCmpModeTrim", settings.Language)}{activeTrim}", $"set_val:cmp_mod:trim:{ownerId}")
+                    $"{Localization.Get("BtnCmpModeTrim", settings.LanguageCode)}{activeTrim}", $"set_val:cmp_mod:trim:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnCmpModeHeavy", settings.Language)}{activeHeavy}", $"set_val:cmp_mod:heavy:{ownerId}")
+                    $"{Localization.Get("BtnCmpModeHeavy", settings.LanguageCode)}{activeHeavy}", $"set_val:cmp_mod:heavy:{ownerId}")
             },
             // Row 5: Speed
             new[]
@@ -1919,7 +1908,7 @@ public class UpdateHandler
             // Row 6: Back
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
             }
         });
 
@@ -1944,32 +1933,32 @@ public class UpdateHandler
         var activeLarge = settings.Corners == CornerRadius.Large ? " ✅" : "";
         var activeCircle = settings.Corners == CornerRadius.Circle ? " ✅" : "";
 
-        var text = Localization.Get("SubCornersTitle", settings.Language);
+        var text = Localization.Get("SubCornersTitle", settings.LanguageCode);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnOptNone", settings.Language)}{activeNone}", $"set_val:cor:none:{ownerId}"),
+                    $"{Localization.Get("BtnOptNone", settings.LanguageCode)}{activeNone}", $"set_val:cor:none:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnOptSmall", settings.Language)}{activeSmall}", $"set_val:cor:small:{ownerId}")
+                    $"{Localization.Get("BtnOptSmall", settings.LanguageCode)}{activeSmall}", $"set_val:cor:small:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnOptMedium", settings.Language)}{activeMedium}", $"set_val:cor:medium:{ownerId}"),
+                    $"{Localization.Get("BtnOptMedium", settings.LanguageCode)}{activeMedium}", $"set_val:cor:medium:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnOptLarge", settings.Language)}{activeLarge}", $"set_val:cor:large:{ownerId}")
+                    $"{Localization.Get("BtnOptLarge", settings.LanguageCode)}{activeLarge}", $"set_val:cor:large:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnOptCircle", settings.Language)}{activeCircle}", $"set_val:cor:circle:{ownerId}")
+                    $"{Localization.Get("BtnOptCircle", settings.LanguageCode)}{activeCircle}", $"set_val:cor:circle:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
             }
         });
 
@@ -1983,38 +1972,66 @@ public class UpdateHandler
         );
     }
 
-    private async Task SendLanguageSubmenuAsync(long chatId, long userId, int messageId,
-        CancellationToken cancellationToken, long? ownerUserId = null)
+    private async Task SendLanguageMenuAsync(
+        long chatId,
+        long userId,
+        int? editMessageId,
+        CancellationToken cancellationToken,
+        int? replyToMessageId = null,
+        long? ownerUserId = null,
+        bool isStandalone = false)
     {
         var ownerId = ownerUserId ?? userId;
         var settings = _userSettingsService.GetSettings(ownerId);
-        var activeUa = settings.Language == BotLanguage.UA ? " ✅" : "";
-        var activeEng = settings.Language == BotLanguage.ENG ? " ✅" : "";
-        var text = Localization.Get("SubLangTitle", settings.Language);
+        var currentCode = Localization.ResolveLanguageCode(settings.LanguageCode);
+        var text = Localization.Get("SubLangTitle", settings.LanguageCode);
+        var callbackCat = isStandalone ? "lng_cmd" : "lng";
 
-        var keyboard = new InlineKeyboardMarkup(new[]
+        var rows = new List<InlineKeyboardButton[]>();
+        foreach (var chunk in Localization.AvailableLocales.Chunk(2))
         {
-            new[]
+            rows.Add(chunk.Select(locale =>
             {
-                InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("LangUA", settings.Language)}{activeUa}", $"set_val:lng:ua:{ownerId}"),
-                InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("LangENG", settings.Language)}{activeEng}", $"set_val:lng:eng:{ownerId}")
-            },
-            new[]
-            {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
-            }
+                var activeMark = string.Equals(locale.Code, currentCode, StringComparison.OrdinalIgnoreCase)
+                    ? " ✅"
+                    : string.Empty;
+                return InlineKeyboardButton.WithCallbackData(
+                    $"{locale.DisplayLabel}{activeMark}",
+                    $"set_val:{callbackCat}:{locale.Code}:{ownerId}");
+            }).ToArray());
+        }
+
+        rows.Add(new[]
+        {
+            isStandalone
+                ? InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.LanguageCode), $"set_close:{ownerId}")
+                : InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
         });
 
-        await SafeEditMessageTextAsync(
-            chatId,
-            messageId,
-            text,
-            ParseMode.Html,
-            keyboard,
-            cancellationToken
-        );
+        var keyboard = new InlineKeyboardMarkup(rows);
+
+        if (editMessageId.HasValue)
+        {
+            await SafeEditMessageTextAsync(
+                chatId,
+                editMessageId.Value,
+                text,
+                ParseMode.Html,
+                keyboard,
+                cancellationToken
+            );
+        }
+        else
+        {
+            await _bot.SendMessage(
+                chatId,
+                text,
+                ParseMode.Html,
+                replyMarkup: keyboard,
+                replyParameters: replyToMessageId.HasValue ? new ReplyParameters { MessageId = replyToMessageId.Value } : null,
+                cancellationToken: cancellationToken
+            );
+        }
     }
 
     private async Task SendRemoveBgSubmenuAsync(long chatId, long userId, int messageId,
@@ -2027,28 +2044,28 @@ public class UpdateHandler
         var activeWhite = settings.RemoveGifBackground == GifBackground.White ? " ✅" : "";
         var activeGreen = settings.RemoveGifBackground == GifBackground.Green ? " ✅" : "";
         var activeBlue = settings.RemoveGifBackground == GifBackground.Blue ? " ✅" : "";
-        var text = Localization.Get("SubRemoveBgTitle", settings.Language);
+        var text = Localization.Get("SubRemoveBgTitle", settings.LanguageCode);
 
         var rows = new List<InlineKeyboardButton[]>
         {
             new[]
             {
-                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgNone", settings.Language)}{activeNone}",
+                InlineKeyboardButton.WithCallbackData($"{Localization.Get("BtnBgNone", settings.LanguageCode)}{activeNone}",
                     $"set_val:bg:none:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnBgBlack", settings.Language)}{activeBlack}", $"set_val:bg:black:{ownerId}"),
+                    $"{Localization.Get("BtnBgBlack", settings.LanguageCode)}{activeBlack}", $"set_val:bg:black:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnBgWhite", settings.Language)}{activeWhite}", $"set_val:bg:white:{ownerId}")
+                    $"{Localization.Get("BtnBgWhite", settings.LanguageCode)}{activeWhite}", $"set_val:bg:white:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnBgGreen", settings.Language)}{activeGreen}", $"set_val:bg:green:{ownerId}"),
+                    $"{Localization.Get("BtnBgGreen", settings.LanguageCode)}{activeGreen}", $"set_val:bg:green:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnBgBlue", settings.Language)}{activeBlue}", $"set_val:bg:blue:{ownerId}")
+                    $"{Localization.Get("BtnBgBlue", settings.LanguageCode)}{activeBlue}", $"set_val:bg:blue:{ownerId}")
             }
         };
 
@@ -2059,16 +2076,16 @@ public class UpdateHandler
         rows.Add(new[]
         {
             InlineKeyboardButton.WithCallbackData(
-                $"{Localization.Get("BtnTolLow", settings.Language)}{activeLow}", $"set_val:bgtol:low:{ownerId}"),
+                $"{Localization.Get("BtnTolLow", settings.LanguageCode)}{activeLow}", $"set_val:bgtol:low:{ownerId}"),
             InlineKeyboardButton.WithCallbackData(
-                $"{Localization.Get("BtnTolMed", settings.Language)}{activeMed}", $"set_val:bgtol:med:{ownerId}"),
+                $"{Localization.Get("BtnTolMed", settings.LanguageCode)}{activeMed}", $"set_val:bgtol:med:{ownerId}"),
             InlineKeyboardButton.WithCallbackData(
-                $"{Localization.Get("BtnTolHigh", settings.Language)}{activeHigh}", $"set_val:bgtol:high:{ownerId}")
+                $"{Localization.Get("BtnTolHigh", settings.LanguageCode)}{activeHigh}", $"set_val:bgtol:high:{ownerId}")
         });
 
         rows.Add(new[]
         {
-            InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+            InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
         });
 
         await SafeEditMessageTextAsync(
@@ -2088,20 +2105,20 @@ public class UpdateHandler
         var settings = _userSettingsService.GetSettings(ownerId);
         var activeWebm = settings.VideoFormat == VideoOutputFormat.WebmSticker ? " ✅" : "";
         var activeGif = settings.VideoFormat == VideoOutputFormat.Gif ? " ✅" : "";
-        var text = Localization.Get("SubVideoFormatTitle", settings.Language);
+        var text = Localization.Get("SubVideoFormatTitle", settings.LanguageCode);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnVidWebm", settings.Language)}{activeWebm}", $"set_val:vfmt:webm:{ownerId}"),
+                    $"{Localization.Get("BtnVidWebm", settings.LanguageCode)}{activeWebm}", $"set_val:vfmt:webm:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnVidGif", settings.Language)}{activeGif}", $"set_val:vfmt:gif:{ownerId}")
+                    $"{Localization.Get("BtnVidGif", settings.LanguageCode)}{activeGif}", $"set_val:vfmt:gif:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
             }
         });
 
@@ -2121,14 +2138,14 @@ public class UpdateHandler
         var ownerId = ownerUserId ?? userId;
         var settings = _userSettingsService.GetSettings(ownerId);
         string Mark(AspectRatioPreset p) => settings.AspectRatio == p ? " ✅" : "";
-        var text = Localization.Get("SubAspectRatioTitle", settings.Language);
+        var text = Localization.Get("SubAspectRatioTitle", settings.LanguageCode);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnArOriginal", settings.Language)}{Mark(AspectRatioPreset.Original)}",
+                    $"{Localization.Get("BtnArOriginal", settings.LanguageCode)}{Mark(AspectRatioPreset.Original)}",
                     $"set_val:ar:orig:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
                     $"⬜ 1:1{Mark(AspectRatioPreset.Square1x1)}",
@@ -2160,7 +2177,7 @@ public class UpdateHandler
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
             }
         });
 
@@ -2184,40 +2201,40 @@ public class UpdateHandler
         var activeBoomerang = settings.Effect == VideoEffect.Boomerang ? " ✅" : "";
         var activeReverse = settings.Effect == VideoEffect.Reverse ? " ✅" : "";
         var activeFreeze = settings.Effect == VideoEffect.FreezeFrame ? " ✅" : "";
-        var text = Localization.Get("SubEffectsTitle", settings.Language);
+        var text = Localization.Get("SubEffectsTitle", settings.LanguageCode);
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnEffNone", settings.Language)}{activeNone}", $"set_val:eff:none:{ownerId}")
+                    $"{Localization.Get("BtnEffNone", settings.LanguageCode)}{activeNone}", $"set_val:eff:none:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnEffCrossfade", settings.Language)}{activeCrossfade}",
+                    $"{Localization.Get("BtnEffCrossfade", settings.LanguageCode)}{activeCrossfade}",
                     $"set_val:eff:crossfade:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnEffBoomerang", settings.Language)}{activeBoomerang}",
+                    $"{Localization.Get("BtnEffBoomerang", settings.LanguageCode)}{activeBoomerang}",
                     $"set_val:eff:boomerang:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnEffReverse", settings.Language)}{activeReverse}", $"set_val:eff:reverse:{ownerId}")
+                    $"{Localization.Get("BtnEffReverse", settings.LanguageCode)}{activeReverse}", $"set_val:eff:reverse:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnEffFreezeFrame", settings.Language)}{activeFreeze}", $"set_val:eff:freeze:{ownerId}")
+                    $"{Localization.Get("BtnEffFreezeFrame", settings.LanguageCode)}{activeFreeze}", $"set_val:eff:freeze:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
             }
         });
 
@@ -2238,16 +2255,16 @@ public class UpdateHandler
         var settings = _userSettingsService.GetSettings(ownerId);
         var activeWebm = !settings.StaticImageAsWebp ? " ✅" : "";
         var activeWebp = settings.StaticImageAsWebp ? " ✅" : "";
-        var text = Localization.Get("SubStaticFormatTitle", settings.Language);
+        var text = Localization.Get("SubStaticFormatTitle", settings.LanguageCode);
 
         var rows = new List<InlineKeyboardButton[]>
         {
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnStaticWebM", settings.Language)}{activeWebm}", $"set_val:stfmt:webm:{ownerId}"),
+                    $"{Localization.Get("BtnStaticWebM", settings.LanguageCode)}{activeWebm}", $"set_val:stfmt:webm:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnStaticWebP", settings.Language)}{activeWebp}", $"set_val:stfmt:webp:{ownerId}")
+                    $"{Localization.Get("BtnStaticWebP", settings.LanguageCode)}{activeWebp}", $"set_val:stfmt:webp:{ownerId}")
             }
         };
 
@@ -2255,7 +2272,7 @@ public class UpdateHandler
         {
             var trimLabel = Localization.Get(
                 settings.StaticWebpAutoTrim ? "BtnStaticAutoTrimOn" : "BtnStaticAutoTrimOff",
-                settings.Language);
+                settings.LanguageCode);
 
             rows.Add(new[]
             {
@@ -2264,20 +2281,20 @@ public class UpdateHandler
             rows.Add(new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnWebpDelSticker", settings.Language)}{(settings.WebpDelivery == StaticWebpDelivery.Sticker ? " ✅" : "")}",
+                    $"{Localization.Get("BtnWebpDelSticker", settings.LanguageCode)}{(settings.WebpDelivery == StaticWebpDelivery.Sticker ? " ✅" : "")}",
                     $"set_val:stdel:sticker:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnWebpDelDoc", settings.Language)}{(settings.WebpDelivery == StaticWebpDelivery.Document ? " ✅" : "")}",
+                    $"{Localization.Get("BtnWebpDelDoc", settings.LanguageCode)}{(settings.WebpDelivery == StaticWebpDelivery.Document ? " ✅" : "")}",
                     $"set_val:stdel:doc:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnWebpDelBoth", settings.Language)}{(settings.WebpDelivery == StaticWebpDelivery.Both ? " ✅" : "")}",
+                    $"{Localization.Get("BtnWebpDelBoth", settings.LanguageCode)}{(settings.WebpDelivery == StaticWebpDelivery.Both ? " ✅" : "")}",
                     $"set_val:stdel:both:{ownerId}")
             });
         }
 
         rows.Add(new[]
         {
-            InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.Language), $"set_menu:main:{ownerId}")
+            InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBack", settings.LanguageCode), $"set_menu:main:{ownerId}")
         });
 
         var keyboard = new InlineKeyboardMarkup(rows);
@@ -2303,21 +2320,16 @@ public class UpdateHandler
         var ownerId = ownerUserId ?? userId;
         var settings = _userSettingsService.GetSettings(ownerId);
         var isUpscaleOn = settings.WorkMode == BotWorkMode.Upscale;
-        var statusText = Localization.Get(isUpscaleOn ? "UpscaleStatusOn" : "UpscaleStatusOff", settings.Language);
+        var statusText = Localization.Get(isUpscaleOn ? "UpscaleStatusOn" : "UpscaleStatusOff", settings.LanguageCode);
         var engineLabel = _upscalerService.IsAiEngineAvailable
             ? "Real-ESRGAN (Vulkan)"
             : "FFmpeg (Lanczos Fallback)";
         var maxDim = _botSettings.MaxUpscaleInputDimension > 0 ? _botSettings.MaxUpscaleInputDimension : 2048;
 
-        var langValueText = settings.Language switch
-        {
-            BotLanguage.UA => "Українська 🇺🇦",
-            BotLanguage.ENG => "English 🇬🇧",
-            _ => "Unknown"
-        };
+        var langValueText = Localization.GetLocaleDisplayName(settings.LanguageCode);
         var text = Localization.Format(
             "UpscaleMenuTitle",
-            settings.Language,
+            settings.LanguageCode,
             StickerStatsFormatter.EscapeHtml(langValueText),
             statusText,
             StickerStatsFormatter.EscapeHtml(engineLabel),
@@ -2326,8 +2338,8 @@ public class UpdateHandler
         string Mark(bool active) => active ? " ✅" : "";
 
         var modeButton = isUpscaleOn
-            ? InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsDisable", settings.Language), $"ups_mode:sticker:{ownerId}")
-            : InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsEnable", settings.Language), $"ups_mode:upscale:{ownerId}");
+            ? InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsDisable", settings.LanguageCode), $"ups_mode:sticker:{ownerId}")
+            : InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsEnable", settings.LanguageCode), $"ups_mode:upscale:{ownerId}");
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
@@ -2335,65 +2347,65 @@ public class UpdateHandler
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsScale1x", settings.Language)}{Mark(settings.UpscaleScale == UpscaleFactor.Restore1x)}",
+                    $"{Localization.Get("BtnUpsScale1x", settings.LanguageCode)}{Mark(settings.UpscaleScale == UpscaleFactor.Restore1x)}",
                     $"ups_val:scale:1:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsScale2x", settings.Language)}{Mark(settings.UpscaleScale == UpscaleFactor.Upscale2x)}",
+                    $"{Localization.Get("BtnUpsScale2x", settings.LanguageCode)}{Mark(settings.UpscaleScale == UpscaleFactor.Upscale2x)}",
                     $"ups_val:scale:2:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsModelPhoto", settings.Language)}{Mark(settings.UpscaleModel == UpscaleModelPreset.Photo)}",
+                    $"{Localization.Get("BtnUpsModelPhoto", settings.LanguageCode)}{Mark(settings.UpscaleModel == UpscaleModelPreset.Photo)}",
                     $"ups_val:model:photo:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsModelAnime", settings.Language)}{Mark(settings.UpscaleModel == UpscaleModelPreset.ArtAnime)}",
+                    $"{Localization.Get("BtnUpsModelAnime", settings.LanguageCode)}{Mark(settings.UpscaleModel == UpscaleModelPreset.ArtAnime)}",
                     $"ups_val:model:anime:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsDenoiseOff", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Off)}",
+                    $"{Localization.Get("BtnUpsDenoiseOff", settings.LanguageCode)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Off)}",
                     $"ups_val:denoise:off:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsDenoiseLow", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Low)}",
+                    $"{Localization.Get("BtnUpsDenoiseLow", settings.LanguageCode)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Low)}",
                     $"ups_val:denoise:low:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsDenoiseMed", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Medium)}",
+                    $"{Localization.Get("BtnUpsDenoiseMed", settings.LanguageCode)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.Medium)}",
                     $"ups_val:denoise:med:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsDenoiseHigh", settings.Language)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.High)}",
+                    $"{Localization.Get("BtnUpsDenoiseHigh", settings.LanguageCode)}{Mark(settings.UpscaleDenoise == UpscaleDenoiseLevel.High)}",
                     $"ups_val:denoise:high:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsSharpenOff", settings.Language)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Off)}",
+                    $"{Localization.Get("BtnUpsSharpenOff", settings.LanguageCode)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Off)}",
                     $"ups_val:sharpen:off:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsSharpenSubtle", settings.Language)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Subtle)}",
+                    $"{Localization.Get("BtnUpsSharpenSubtle", settings.LanguageCode)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Subtle)}",
                     $"ups_val:sharpen:subtle:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsSharpenStrong", settings.Language)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Strong)}",
+                    $"{Localization.Get("BtnUpsSharpenStrong", settings.LanguageCode)}{Mark(settings.UpscaleSharpen == UpscaleSharpenLevel.Strong)}",
                     $"ups_val:sharpen:strong:{ownerId}")
             },
             new[]
             {
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsFmtPng", settings.Language)}{Mark(settings.UpscaleFormat == UpscaleOutputFormat.Png)}",
+                    $"{Localization.Get("BtnUpsFmtPng", settings.LanguageCode)}{Mark(settings.UpscaleFormat == UpscaleOutputFormat.Png)}",
                     $"ups_val:fmt:png:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(
-                    $"{Localization.Get("BtnUpsFmtWebp", settings.Language)}{Mark(settings.UpscaleFormat == UpscaleOutputFormat.Webp)}",
+                    $"{Localization.Get("BtnUpsFmtWebp", settings.LanguageCode)}{Mark(settings.UpscaleFormat == UpscaleOutputFormat.Webp)}",
                     $"ups_val:fmt:webp:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBackToStickers", settings.Language), $"set_menu:main:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnBackToStickers", settings.LanguageCode), $"set_menu:main:{ownerId}")
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsReset", settings.Language), $"ups_val:reset:{ownerId}"),
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.Language), $"ups_close:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpsReset", settings.LanguageCode), $"ups_val:reset:{ownerId}"),
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnClose", settings.LanguageCode), $"ups_close:{ownerId}")
             }
         });
 
@@ -2462,7 +2474,7 @@ public class UpdateHandler
                 if (userId != ownerId)
                 {
                     var callerSettings = _userSettingsService.GetSettings(userId);
-                    var bannerText = Localization.Get("NotYourSettings", callerSettings.Language);
+                    var bannerText = Localization.Get("NotYourSettings", callerSettings.LanguageCode);
                     await _bot.AnswerCallbackQuery(
                         query.Id,
                         bannerText,
@@ -2514,7 +2526,7 @@ public class UpdateHandler
                 _userSettingsService.ResetUpscaleSettings(userId);
                 var updated = _userSettingsService.GetSettings(userId);
                 await SendUpscaleMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
-                await _bot.AnswerCallbackQuery(query.Id, Localization.Get("UpscaleResetAlert", updated.Language), cancellationToken: cancellationToken);
+                await _bot.AnswerCallbackQuery(query.Id, Localization.Get("UpscaleResetAlert", updated.LanguageCode), cancellationToken: cancellationToken);
                 return;
             }
 
@@ -2650,7 +2662,7 @@ public class UpdateHandler
 
         if (data.StartsWith("set_menu:language"))
         {
-            await SendLanguageSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+            await SendLanguageMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId, isStandalone: false);
             await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
             return;
         }
@@ -2701,7 +2713,7 @@ public class UpdateHandler
 
                 await _bot.AnswerCallbackQuery(
                     query.Id,
-                    Localization.Get("ResetSuccessAlert", updatedSettings.Language),
+                    Localization.Get("ResetSuccessAlert", updatedSettings.LanguageCode),
                     cancellationToken: cancellationToken);
                 return;
             }
@@ -2756,13 +2768,12 @@ public class UpdateHandler
                         "off" => false,
                         _ => s.ReformatStickers
                     };
-                else if (category == "lng")
-                    s.Language = value switch
-                    {
-                        "ua" => BotLanguage.UA,
-                        "eng" => BotLanguage.ENG,
-                        _ => s.Language
-                    };
+                else if (category == "lng" || category == "lng_cmd")
+                {
+                    var normalized = Localization.NormalizeCode(value);
+                    if (Localization.IsAvailable(normalized))
+                        s.LanguageCode = normalized;
+                }
                 else if (category == "bg")
                     s.RemoveGifBackground = value switch
                     {
@@ -2827,7 +2838,19 @@ public class UpdateHandler
             });
 
             // Answer callback query first
-            await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            if (category == "lng" || category == "lng_cmd")
+            {
+                var updatedLangSettings = _userSettingsService.GetSettings(userId);
+                var toastText = Localization.Format(
+                    "LangChangedToast",
+                    updatedLangSettings.LanguageCode,
+                    Localization.GetLocaleDisplayName(updatedLangSettings.LanguageCode));
+                await _bot.AnswerCallbackQuery(query.Id, toastText, cancellationToken: cancellationToken);
+            }
+            else
+            {
+                await _bot.AnswerCallbackQuery(query.Id, cancellationToken: cancellationToken);
+            }
 
             // Re-render submenu to reflect newly selected option
             switch (category)
@@ -2844,7 +2867,10 @@ public class UpdateHandler
                     await SendSettingsMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
                     break;
                 case "lng":
-                    await SendLanguageSubmenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId);
+                    await SendLanguageMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId, isStandalone: false);
+                    break;
+                case "lng_cmd":
+                    await SendLanguageMenuAsync(chatId, userId, messageId, cancellationToken, ownerUserId: userId, isStandalone: true);
                     break;
                 case "bg":
                 case "bgtol":
