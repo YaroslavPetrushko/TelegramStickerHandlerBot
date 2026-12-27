@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify Build & Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Build & Test
+        run: dotnet test TelegramHandlerBot.sln --configuration Release
+
+  publish-win-x64:
+    name: Publish Windows x64 Release
+    needs: verify
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish win-x64 (framework-dependent)
+        run: dotnet publish TelegramHandlerBot.csproj --configuration Release --runtime win-x64 --self-contained false --output publish/TelegramHandlerBot-win-x64
+
+      - name: Bundle helper scripts and docs
+        shell: pwsh
+        run: |
+          $outDir = "publish/TelegramHandlerBot-win-x64"
+          Copy-Item -Path "scripts" -Destination "$outDir/scripts" -Recurse -Force
+          foreach ($doc in @("README.md", "README.uk.md", "CHANGELOG.md", "LICENSE")) {
+            if (Test-Path $doc) {
+              Copy-Item -Path $doc -Destination $outDir -Force
+            }
+          }
+          Compress-Archive -Path "$outDir/*" -DestinationPath "TelegramHandlerBot-${{ github.ref_name }}-win-x64.zip" -Force
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: TelegramHandlerBot-${{ github.ref_name }}-win-x64.zip

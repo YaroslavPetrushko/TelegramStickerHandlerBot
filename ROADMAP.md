@@ -61,11 +61,13 @@ This roadmap outlines planned features, technical improvements, and architectura
 
 - [ ] **Cross-platform Docker image (`linux/amd64` & `linux/arm64`)**: Multi-stage Dockerfile bundling `.NET 10` runtime + `ffmpeg`/`ffprobe` with volume-mounted SQLite DB and environment-variable configuration (`Telegram__Token`).
 - [ ] **Webhook mode option**: Optional ASP.NET Core minimal-API webhook receiver alongside long polling for lower latency on always-on servers.
-- [ ] **CI/CD pipeline (GitHub Actions)**: Automated `dotnet build`, `dotnet test`, and release artifact packaging on push/PR to `develop` and `main`.
+- [x] **CI/CD pipeline (GitHub Actions)**: Automated `dotnet build`, `dotnet test` (`.github/workflows/ci.yml`), and `win-x64` release artifact packaging (`.github/workflows/release.yml`) on `develop`/`main` and `v*` tags.
 
 ---
 
 ## ✅ Completed Milestones
+
+- **v1.0.0 (2026-12-27)**: Stable public release — `TelegramHandlerBot.Core` + 65 xUnit tests, `ParseMode.Html`, shared FFmpeg 9.1 bootstrapper, upgraded VP9 compression engine, transparent `.gif` export, aspect ratio center-crop presets, Dev Mode Processing Summary, portable Real-ESRGAN `/upscale` mode, multi-channel pack stats & `/packhistory` trends, `/language` + pluggable `strings/*.json` localization, bilingual READMEs, embedded bot icon, and GitHub Actions CI/CD.
 
 - **v0.5.0 (2026-12-11)**: Static `.webp` sticker conversion mode (`libwebp`, 512px / 512 KB), SQLite `ForeignKeys=True` + WAL + split locks, `UserSettings.Clone()`, Markdown escaping, callback & channel-removal fixes.
 - **v0.4.0 (2026-11-02)**: Sticker pack channel statistics tracking, `@Stickers` EN/UA parser, consolidated reminder scheduler, `/packs` pagination UI, `/sticker` group command, and settings owner isolation.

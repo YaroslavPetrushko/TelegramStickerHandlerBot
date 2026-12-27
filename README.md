@@ -3,10 +3,16 @@
   <h1>TelegramHandlerBot</h1>
   <p><strong>Telegram Media Encoder, AI Image Upscaler &amp; Sticker Pack Statistics Bot</strong></p>
   <p>
+    <a href="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/actions/workflows/ci.yml"><img src="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/releases"><img src="https://img.shields.io/github/v/release/YaroslavPetrushko/TelegramMediaEditingBot" alt="Release" /></a>
+    <a href="https://dotnet.microsoft.com/download/dotnet/10.0"><img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 10.0" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
+  </p>
+  <p>
     🇬🇧 <strong>English</strong> &nbsp;|&nbsp; <a href="README.uk.md">🇺🇦 Українська</a>
   </p>
   <p>
-    <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a>
+    <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
   </p>
 </div>
 
@@ -62,7 +68,7 @@ Powered by **FFmpeg**, **Real-ESRGAN ncnn-vulkan**, and **SQLite**, with a fully
 - **Unified `/cancel`**: Aborts active/queued media jobs **and** any active `/addpack`, pack-edit, or 2-step `/setstats` session.
 - **SQLite Integrity**: `WAL` journal mode, `busy_timeout = 5000`, `ForeignKeys = true` (`ON DELETE CASCADE`), and domain-scoped `.NET 10` `Lock` synchronization.
 - **Dev Mode Processing Summary**: Automatically active in `#if DEBUG` builds or `Development` environment (or overridden via `DevProcessingSummary` in `appsettings.json`), displaying input/output formats, sizes, dimensions, active settings, and encode time (video/GIF only). Attached as document caption for `PNG`/`GIF` or reply message for stickers.
-- **Automated Test Suite**: 61 **xUnit** unit and FFmpeg integration tests covering parser, HTML formatters, localization XML validity, SQLite migrations/CRUD, queue invariants, media pipelines, and upscaler fallbacks.
+- **Automated Test Suite**: 65 **xUnit** unit and FFmpeg integration tests covering parser, HTML formatters, localization parity/XML validity, SQLite migrations/CRUD, queue invariants, media pipelines, and upscaler fallbacks.
 
 ---
 
@@ -82,9 +88,11 @@ Powered by **FFmpeg**, **Real-ESRGAN ncnn-vulkan**, and **SQLite**, with a fully
 ## 📁 Project Structure
 
 ```text
+├── .github/workflows/               # GitHub Actions CI & release workflows (ci.yml, release.yml)
 ├── TelegramHandlerBot.sln           # Solution (host, Core library, xUnit tests)
 ├── TelegramHandlerBot.csproj        # Worker Service host (embeds assets/bot-icon.ico)
 ├── Program.cs                       # DI setup, FFmpeg & Upscaler bootstrappers, host start
+├── CONTRIBUTING.md                  # Contribution guide & translation workflow
 ├── appsettings.json                 # Local config (gitignored; see setup example below)
 ├── assets/
 │   ├── bot-icon.png                 # 1024×1024 avatar for BotFather (/setuserpic)
@@ -200,3 +208,9 @@ The bot automatically discovers all `*.json` files inside `strings/` at startup 
 2. Update the `_meta` block (`code`, `name`, `nativeName`, `flag`, `order`) and translate the values inside `"strings"`.
 3. Keep all `{0}` / `{1}` placeholders and Telegram HTML tags (`<b>`, `<code>`, `<a href="...">`) intact. Missing keys automatically fall back to English (`en`).
 4. Run `dotnet test` — automated tests verify JSON syntax, key parity, placeholder matching, and HTML well-formedness across every locale file.
+
+---
+
+## 📄 License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.

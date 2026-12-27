@@ -10,7 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+---
+
+## [1.0.0] - 2026-12-27
+
 ### Added
+- **GitHub Repository & CI/CD**:
+  - Added `.github/workflows/ci.yml` for automated `.NET 10` + FFmpeg builds and xUnit tests on pushes/PRs to `main` and `develop`.
+  - Added `.github/workflows/release.yml` to verify tests and publish a `win-x64` release ZIP archive (`TelegramHandlerBot-<tag>-win-x64.zip`) automatically on `v*` tags.
+  - Added `CONTRIBUTING.md` (branching, local verification, and `strings/*.json` translation guide) plus badges and MIT license references in bilingual `README.md` / `README.uk.md`.
 - **Dedicated `/language` Command & Pluggable JSON Localization (`strings/*.json`)**:
   - Replaced hardcoded dictionaries in `Localization.cs` with `LocalizationCatalog` auto-discovering UTF-8 JSON locale files from `strings/` (`strings/uk.json`, `strings/en.json`, plus configurable `BotSettings.StringsDirectory`), supporting optional `_meta` metadata (`code`, `name`, `nativeName`, `flag`, `order`), English fallback for missing keys, and safe skipping of malformed JSON files with startup warning logs.
   - Added `UserSettings.LanguageCode` (ISO string) and SQLite `LanguageCode` column with automatic idempotent `ALTER TABLE` + backfill migration from legacy `BotLanguage` integers (`0 → uk`, `1 → en`).

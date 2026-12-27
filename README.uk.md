@@ -3,10 +3,16 @@
   <h1>TelegramHandlerBot</h1>
   <p><strong>Telegram-бот для конвертації медіа у стікери, AI-апскейлінгу зображень та статистики стікерпаків</strong></p>
   <p>
+    <a href="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/actions/workflows/ci.yml"><img src="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/releases"><img src="https://img.shields.io/github/v/release/YaroslavPetrushko/TelegramMediaEditingBot" alt="Release" /></a>
+    <a href="https://dotnet.microsoft.com/download/dotnet/10.0"><img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 10.0" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
+  </p>
+  <p>
     <a href="README.md">🇬🇧 English</a> &nbsp;|&nbsp; 🇺🇦 <strong>Українська</strong>
   </p>
   <p>
-    <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a>
+    <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
   </p>
 </div>
 
@@ -62,7 +68,7 @@
 - **Універсальна команда `/cancel`**: зупиняє активну/очікуючу чергу медіа **та** активні сесії `/addpack`, редагування паку чи 2-кроковий `/setstats`.
 - **Надійність SQLite**: режим `WAL`, `busy_timeout = 5000`, `ForeignKeys = true` (`ON DELETE CASCADE`) та розділені `.NET 10` `Lock`-блокування.
 - **Dev Mode Processing Summary**: автоматично вмикається у `DEBUG`-збірках або `Development` (або явно через `DevProcessingSummary` в `appsettings.json`). Показує вхідний/вихідний формат, розмір, роздільність, активні параметри та час кодування (лише для відео/GIF). Додається в `caption` для `PNG`/`GIF` або відповіддю на стікер.
-- **Автоматизоване тестування**: 61 **xUnit**-тест (парсер, HTML-форматери, XML-валідність локалізацій, міграції/CRUD SQLite, черги, FFmpeg-пайплайни та fallback апскейлера).
+- **Автоматизоване тестування**: 65 **xUnit**-тестів (парсер, HTML-форматери, паритет/XML-валідність локалізацій, міграції/CRUD SQLite, черги, FFmpeg-пайплайни та fallback апскейлера).
 
 ---
 
@@ -82,9 +88,11 @@
 ## 📁 Структура проєкту
 
 ```text
+├── .github/workflows/               # GitHub Actions CI та реліз-воркфлоу (ci.yml, release.yml)
 ├── TelegramHandlerBot.sln           # Рішення (хост, Core-бібліотека, xUnit-тести)
 ├── TelegramHandlerBot.csproj        # Worker Service хост (вбудовує assets/bot-icon.ico)
 ├── Program.cs                       # DI, FFmpeg і Upscaler бутстрапери, запуск хоста
+├── CONTRIBUTING.md                  # Гайд для контриб'юторів і перекладачів
 ├── appsettings.json                 # Локальна конфігурація (у .gitignore; приклад нижче)
 ├── assets/
 │   ├── bot-icon.png                 # Аватар 1024×1024 для BotFather (/setuserpic)
@@ -200,3 +208,9 @@ dotnet run
 2. Оновіть блок `_meta` (`code`, `name`, `nativeName`, `flag`, `order`) та перекладіть значення всередині `"strings"`.
 3. Зберігайте всі плейсхолдери (`{0}`, `{1}`) і HTML-теги Telegram (`<b>`, `<code>`, `<a href="...">`). Відсутні ключі автоматично беруться з англійської (`en`).
 4. Запустіть `dotnet test` — тести перевірять синтаксис JSON, повноту ключів, збіг плейсхолдерів і валідність HTML для кожної локалі.
+
+---
+
+## 📄 Ліцензія
+
+Цей проєкт розповсюджується за ліцензією **MIT License** — деталі у файлі [LICENSE](LICENSE).
