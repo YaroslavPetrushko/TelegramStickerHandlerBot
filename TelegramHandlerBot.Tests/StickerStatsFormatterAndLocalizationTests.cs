@@ -63,13 +63,14 @@ public class StickerStatsFormatterAndLocalizationTests
         object[] escapedArgs =
         [
             StickerStatsFormatter.EscapeHtml("UA & ENG"),
-            StickerStatsFormatter.EscapeHtml("Adaptive 3s 1x"),
+            StickerStatsFormatter.EscapeHtml("WebM - 3s - 1x"),
+            StickerStatsFormatter.EscapeHtml("Adaptive"),
+            StickerStatsFormatter.EscapeHtml("16:9"),
             StickerStatsFormatter.EscapeHtml("None"),
             StickerStatsFormatter.EscapeHtml("Enabled"),
             StickerStatsFormatter.EscapeHtml("Black"),
             StickerStatsFormatter.EscapeHtml("Crossfade"),
-            StickerStatsFormatter.EscapeHtml("WebP [Trim, 1:1, PNG]"),
-            StickerStatsFormatter.EscapeHtml("16:9")
+            StickerStatsFormatter.EscapeHtml("WebP [Trim, PNG]")
         ];
 
         foreach (var key in Localization.HtmlTemplateKeys)
@@ -79,8 +80,22 @@ public class StickerStatsFormatterAndLocalizationTests
                 var rendered = Localization.Format(key, lang, escapedArgs);
                 var ex = Record.Exception(() => XElement.Parse($"<root>{rendered}</root>"));
                 Assert.True(ex is null, $"Invalid HTML in Localization key '{key}' ({lang}): {ex?.Message}\n{rendered}");
+                Assert.DoesNotMatch(@"\{\d+\}", rendered);
             }
         }
+    }
+
+    [Fact]
+    public void CornerLabels_AndAspectRatioButton_MatchExpectedValues()
+    {
+        foreach (var lang in Enum.GetValues<BotLanguage>())
+        {
+            Assert.Contains("32px", Localization.Get("CornersSmall", lang));
+            Assert.Contains("64px", Localization.Get("CornersMedium", lang));
+            Assert.Contains("128px", Localization.Get("CornersLarge", lang));
+        }
+
+        Assert.Contains("Пропорції", Localization.Get("BtnAspectRatio", BotLanguage.UA));
     }
 
     [Fact]
