@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="assets/bot-icon.png" width="112" height="112" alt="TelegramHandlerBot Icon" />
-  <h1>TelegramHandlerBot</h1>
-  <p><strong>Telegram Media Encoder, AI Image Upscaler &amp; Sticker Pack Statistics Bot</strong></p>
+  <img src="assets/bot-icon.png" width="112" height="112" alt="TelegramStickerHandlerBot Icon" />
+  <h1>TelegramStickerHandlerBot</h1>
+  <p><strong>Telegram Media-to-Sticker, AI Image Upscaler &amp; Sticker Pack Statistics Bot</strong></p>
   <p>
-    <a href="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/actions/workflows/ci.yml"><img src="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/YaroslavPetrushko/TelegramMediaEditingBot/releases"><img src="https://img.shields.io/github/v/release/YaroslavPetrushko/TelegramMediaEditingBot" alt="Release" /></a>
+    <a href="https://github.com/YaroslavPetrushko/TelegramStickerHandlerBot/actions/workflows/ci.yml"><img src="https://github.com/YaroslavPetrushko/TelegramStickerHandlerBot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/YaroslavPetrushko/TelegramStickerHandlerBot/releases"><img src="https://img.shields.io/github/v/release/YaroslavPetrushko/TelegramStickerHandlerBot" alt="Release" /></a>
     <a href="https://dotnet.microsoft.com/download/dotnet/10.0"><img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 10.0" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
   </p>
