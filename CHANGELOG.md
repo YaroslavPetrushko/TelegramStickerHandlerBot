@@ -46,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added startup auto-download/update check (`AutoUpdateFFmpeg`, `FFmpegUpdateCheckHours`, `ToolsDirectory` in `BotSettings`) tracked via `ffmpeg-manifest.json`, plus standalone `scripts/ensure-ffmpeg.ps1` (`-Force`, `-CheckOnly`).
 
 ### Changed
+- Reorganized `/settings` inline keyboard layout: grouped sticker/media options into the top 4 two-column rows (swapping **Aspect Ratio** into row 2) and placed **Upscale Mode**, **Channel & Packs**, **Language**, **Reset Settings**, and **Close** on dedicated full-width rows at the bottom.
 - **Upgraded `Adaptive` & `Heavy` VP9 Video Compression Engine** (`FFmpegService`, video inputs only):
   - Added combined JSON `ffprobe` metadata probe (`ProbeVideoInfoAsync`) detecting codec, `pix_fmt`, duration, `avg_frame_rate`, and alpha presence (`alpha_mode` tag / alpha pixel formats).
   - Smart `yuv420p` vs `yuva420p` encoding: opaque videos skip alpha side-data and spend 100% of the 256 KB budget on RGB detail.

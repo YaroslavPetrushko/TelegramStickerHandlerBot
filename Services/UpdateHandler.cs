@@ -1786,8 +1786,8 @@ public class UpdateHandler
             {
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnReformat", settings.Language),
                     $"set_menu:reformat:{ownerId}"),
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnLanguage", settings.Language),
-                    $"set_menu:language:{ownerId}")
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnAspectRatio", settings.Language),
+                    $"set_menu:aspect:{ownerId}")
             },
             new[]
             {
@@ -1805,8 +1805,6 @@ public class UpdateHandler
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnAspectRatio", settings.Language),
-                    $"set_menu:aspect:{ownerId}"),
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnUpscaleMode", settings.Language),
                     $"ups_menu:main:{ownerId}")
             },
@@ -1814,6 +1812,11 @@ public class UpdateHandler
             {
                 InlineKeyboardButton.WithCallbackData(Localization.Get("BtnPacksChannel", settings.Language),
                     $"set_menu:stickerpacks:{ownerId}")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData(Localization.Get("BtnLanguage", settings.Language),
+                    $"set_menu:language:{ownerId}")
             },
             new[]
             {
